@@ -9,6 +9,8 @@ import io
 import json
 import tarfile
 
+import pytest
+
 from saltic_coder import bench, collect, launch
 
 FILE = """-- wallet — кошелёк: копит сумму.
@@ -250,3 +252,17 @@ def test_model_named_by_base_and_version(tmp_path):
         == "saltic-coder-gemma4-e2b-v0.2-lora/adapter_config.json"
     )
     assert launch.PUSHED.findall("Kernel version 5 successfully pushed.") == ["5"]
+
+
+def test_hub_moves_files_and_dirs():
+    # Given файлы со старыми именами, When переименование, Then файл и вся папка адаптера — под новые.
+    pytest.importorskip("huggingface_hub")
+    from saltic_coder import hub  # noqa: PLC0415 — без huggingface_hub модуль не грузится
+
+    files = ["gemma.gguf", "lora/a.json", "lora/b.bin", "README.md"]
+    got = hub.moves(files, [("gemma.gguf", "v0.2.gguf")], [("lora", "v0.2-lora")])
+    assert got == [
+        ("gemma.gguf", "v0.2.gguf"),
+        ("lora/a.json", "v0.2-lora/a.json"),
+        ("lora/b.bin", "v0.2-lora/b.bin"),
+    ]

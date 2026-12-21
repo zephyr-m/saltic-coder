@@ -1,0 +1,26 @@
+name: hub
+# Порядок в модели на Hugging Face: переименовать файлы, обновить карточку (saltic_coder/hub.py).
+on:
+  workflow_dispatch:
+    inputs:
+      args:
+        description: Аргументы saltic_coder.hub (--rename СТАРОЕ=НОВОЕ, --rename-dir, --card)
+        default: --card
+permissions:
+  contents: read
+jobs:
+  hub:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q huggingface_hub
+      - name: Hugging Face
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          ARGS: ${{ inputs.args }}
+        run: |
+          read -ra args <<< "$ARGS"
+          python -m saltic_coder.hub "${args[@]}"
