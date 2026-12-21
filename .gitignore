@@ -1,0 +1,5 @@
+data/
+out/
+checkpoints/
+__pycache__/
+*.gguf
