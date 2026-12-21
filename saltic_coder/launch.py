@@ -1,9 +1,11 @@
-"""Дообучение saltic_coder на Kaggle одной командой (ZEP-151): python -m saltic_coder.launch [--ref REF].
+"""Дообучение saltic_coder на Kaggle одной командой (ZEP-151): python -m saltic_coder.launch.
 
-То же, что tools/kaggle_run.py для прогонов мозга (push, ожидание, вывод, аннотации) — его
-функции и берём. Ноутбук — saltic_coder/kaggle_train.py с вписанными REF и аргументами
-обучения, метаданные — с GPU и интернетом. Ключ — KAGGLE_API_TOKEN или KAGGLE_USERNAME +
-KAGGLE_KEY (секреты репозитория; workflow .github/workflows/saltic-coder.yml).
+Ноутбук — saltic_coder/kaggle_train.py, в который вписаны аргументы обучения и сам пакет
+saltic_coder (архивом в base64): репозиторий приватный, клонировать его Kaggle не может.
+Метаданные — с GPU и интернетом. Ключ — KAGGLE_API_TOKEN или KAGGLE_USERNAME + KAGGLE_KEY
+(секреты репозитория; workflow .github/workflows/saltic-coder.yml).
+
+Есть HF_TOKEN — итог (GGUF и адаптер) уходит в Hugging Face, в репозиторий <пользователь>/HF_REPO.
 
 --from-version N (ZEP-152) — доучивание: адаптер из вывода версии N уходит набором данных
 Kaggle DATASET и подключается к ноутбуку; данные — учебные программы и выборка из репозиториев,
@@ -11,20 +13,24 @@ Kaggle DATASET и подключается к ноутбуку; данные —
 """
 
 import argparse
+import base64
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+from saltic_coder import kaggle as kaggle_run
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
-import kaggle_run  # noqa: E402
+HF_REPO = "saltic-coder"  # модель на Hugging Face: <пользователь токена>/saltic-coder
 
 SLUG = "saltic-coder"
 EVERY = 600  # с между обновлениями хода прогона на GitHub
@@ -132,23 +138,38 @@ class Progress:
             self._api("PATCH", f"issues/{self.issue}", {"state": "closed", "state_reason": reason})
 
 
-def kernel(ref, work, train_args="", collect_args="", lora=None):
-    """Папка ноутбука: kaggle_train.py с вписанными REF и аргументами, метаданные с GPU.
+def package():
+    """Пакет saltic_coder архивом tar.gz в base64 — без __pycache__."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        tar.add(
+            ROOT / "saltic_coder",
+            arcname="saltic_coder",
+            filter=lambda i: None if "__pycache__" in i.name else i,
+        )
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def kernel(work, train_args="", collect_args="", lora=None):
+    """Папка ноутбука: kaggle_train.py с вписанными пакетом и аргументами, метаданные с GPU.
     lora — набор данных Kaggle с адаптером для доучивания."""
     work.mkdir(parents=True, exist_ok=True)
     code = (ROOT / "saltic_coder" / "kaggle_train.py").read_text(encoding="utf-8")
-    code = code.replace('os.environ.get("SALTIC_CODER_REF", "main")', repr(ref))
+    code = code.replace('os.environ.get("SALTIC_CODER_PACKAGE", "")', repr(package()))
     code = code.replace('os.environ.get("SALTIC_CODER_ARGS", "")', repr(train_args))
     code = code.replace('os.environ.get("SALTIC_CODER_COLLECT", "")', repr(collect_args))
     code = code.replace('os.environ.get("SALTIC_CODER_LORA", "")', repr(lora or ""))
     (work / "kaggle_train.py").write_text(code, encoding="utf-8")
-    meta = json.loads((ROOT / "kaggle" / "kernel-metadata.json").read_text(encoding="utf-8"))
-    meta |= {
+    meta = {
         "id": f"{kaggle_run.USER}/{SLUG}",
         "title": SLUG,
         "code_file": "kaggle_train.py",
+        "language": "python",
+        "kernel_type": "script",
+        "is_private": True,
         "enable_gpu": True,
         "enable_internet": True,
+        "competition_sources": [],
         "kernel_sources": [],
         "dataset_sources": [lora] if lora else [],
     }
@@ -192,6 +213,28 @@ def upload_lora(version, work):
     sys.exit(1)
 
 
+def to_hub(out, label, env=os.environ):
+    """GGUF и адаптер из вывода → Hugging Face, одним коммитом с подписью прогона. Нет токена — молчит."""
+    token = env.get("HF_TOKEN")
+    files = sorted(out.rglob("*.gguf")) + sorted(p for p in out.rglob("lora/*") if p.is_file())
+    if not token or not files:
+        return None
+    from huggingface_hub import CommitOperationAdd, HfApi  # noqa: PLC0415 — нужен только при выгрузке
+
+    api = HfApi(token=token)
+    repo = f"{api.whoami()['name']}/{HF_REPO}"
+    api.create_repo(repo, private=True, exist_ok=True)
+    ops = [
+        CommitOperationAdd(
+            path_in_repo=f.name if f.suffix == ".gguf" else f"lora/{f.name}", path_or_fileobj=f
+        )
+        for f in files
+    ]
+    api.create_commit(repo, operations=ops, commit_message=label)
+    print(f"Hugging Face: {len(ops)} файлов → https://huggingface.co/{repo}", flush=True)
+    return repo
+
+
 def summary(out):
     """Сводки бенча до и после из вывода ноутбука: {"before": {...}, "after": {...}}."""
     found = {}
@@ -204,7 +247,6 @@ def summary(out):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ref", default="main")
     ap.add_argument("--train-args", default="", help="доп. аргументы saltic_coder.train, например --epochs 2")
     ap.add_argument("--out", type=Path, default=ROOT / "runs" / "out" / SLUG)
     ap.add_argument("--hours", type=float, default=5.5, help="сколько ждать (лимит job GitHub — 6 ч)")
@@ -232,9 +274,9 @@ def main(argv=None):
         if a.from_version:
             lora = upload_lora(a.from_version, a.out / "lora-upload")
             collect_args, train_args = CONTINUE_COLLECT, f"{CONTINUE_TRAIN} {a.train_args}".strip()
-        kid = kernel(a.ref, work, train_args, collect_args, lora)
+        kid = kernel(work, train_args, collect_args, lora)
         what = f"доучивание версии {a.from_version}" if a.from_version else "обучение"
-        progress = Progress(f"saltic-coder: {what} на Kaggle, {a.ref}, {when}")
+        progress = Progress(f"saltic-coder: {what} на Kaggle, {when}")
         kaggle_run._kaggle("kernels", "push", "-p", str(work), "--accelerator", kaggle_run.ACCELERATOR)
     progress.follow(kid, a.out / "kaggle-live.log")
     status = kaggle_run._wait(kid, time.time() + a.hours * 3600, on_poll=progress)
@@ -257,6 +299,9 @@ def main(argv=None):
         )
         progress.close(ok=False)
         sys.exit(1)
+    repo = to_hub(a.out, f"{kid}: {json.dumps(seen.get('after', {}), ensure_ascii=False)}")
+    if repo:
+        kaggle_run._note("notice", f"модель на Hugging Face: https://huggingface.co/{repo}")
     progress.close(ok=True)
 
 

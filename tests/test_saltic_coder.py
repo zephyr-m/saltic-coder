@@ -4,7 +4,10 @@
 (python -m saltic_coder.bench --self-test).
 """
 
+import base64
+import io
 import json
+import tarfile
 
 from saltic_coder import bench, collect, launch
 
@@ -83,14 +86,19 @@ def test_every_task_has_reference():
         assert (bench.HERE.parent / t["solution"]).is_file(), t["id"]
 
 
-def test_kernel_carries_ref_and_gpu(tmp_path):
-    kid = launch.kernel("claude/x", tmp_path, "--epochs 2")
+def test_kernel_carries_package_and_gpu(tmp_path):
+    # Given приватный репозиторий, When собран ноутбук, Then пакет вписан в него архивом, GPU и интернет есть.
+    kid = launch.kernel(tmp_path, "--epochs 2")
     meta = json.loads((tmp_path / "kernel-metadata.json").read_text(encoding="utf-8"))
     code = (tmp_path / "kaggle_train.py").read_text(encoding="utf-8")
     assert kid == "zephyrmuldash/saltic-coder"
-    assert meta["enable_gpu"] and meta["enable_internet"]
-    assert "REF = 'claude/x'" in code
+    assert meta["enable_gpu"] and meta["enable_internet"] and meta["kernel_type"] == "script"
     assert "TRAIN_ARGS = '--epochs 2'" in code
+    packed = code.split("PACKAGE = '")[1].split("'")[0]
+    with tarfile.open(fileobj=io.BytesIO(base64.b64decode(packed)), mode="r:gz") as tar:
+        names = tar.getnames()
+    assert "saltic_coder/train.py" in names and "saltic_coder/programs/tasks.jsonl" in names
+    assert not [n for n in names if "__pycache__" in n]
 
 
 def test_progress_posts_once_then_edits_and_throttles(monkeypatch):
@@ -103,7 +111,7 @@ def test_progress_posts_once_then_edits_and_throttles(monkeypatch):
         return {"number": 9} if path == "issues" else {"id": 77}
 
     monkeypatch.setattr(launch.Progress, "_api", api)
-    env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "zephyr-m/maggot", "GITHUB_RUN_ID": "1"}
+    env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "zephyr-m/saltic-coder", "GITHUB_RUN_ID": "1"}
     p = launch.Progress("ход", env)
     p("running", "шаг 1")
     p("running", "шаг 2")  # раньше EVERY — молчит
@@ -189,7 +197,7 @@ def test_program_example_is_bench_shaped():
 
 def test_kernel_continues_from_lora(tmp_path):
     # Given доучивание, When собран ноутбук, Then набор данных с адаптером подключён, аргументы вписаны.
-    launch.kernel("main", tmp_path, "--skip-bench-before", "--sample 400", launch.DATASET)
+    launch.kernel(tmp_path, "--skip-bench-before", "--sample 400", launch.DATASET)
     meta = json.loads((tmp_path / "kernel-metadata.json").read_text(encoding="utf-8"))
     code = (tmp_path / "kaggle_train.py").read_text(encoding="utf-8")
     assert meta["dataset_sources"] == ["zephyrmuldash/saltic-coder-lora"]
@@ -222,3 +230,10 @@ def test_upload_lora_takes_only_adapter(tmp_path, monkeypatch):
     assert (data / "adapter_config.json").exists()
     assert json.loads((data / "dataset-metadata.json").read_text(encoding="utf-8"))["id"] == launch.DATASET
     assert any(c[:3] == ("kaggle", "datasets", "create") for c in calls)
+
+
+def test_hub_silent_without_token(tmp_path):
+    # Given нет HF_TOKEN, When прогон кончился, Then в Hugging Face ничего не идёт и ничего не падает.
+    (tmp_path / "gguf").mkdir()
+    (tmp_path / "gguf" / "m.Q4_K_M.gguf").write_bytes(b"q")
+    assert launch.to_hub(tmp_path, "v", env={}) is None

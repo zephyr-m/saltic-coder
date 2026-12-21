@@ -1,16 +1,19 @@
-"""Ноутбук Kaggle для saltic_coder (ZEP-151): клон Maggot и языка, Unsloth, сбор данных, обучение.
+"""Ноутбук Kaggle для saltic_coder (ZEP-151): пакет, клон языка, Unsloth, сбор данных, обучение.
 
-Пушит его saltic_coder/launch.py (кнопка: Actions → saltic-coder → Run workflow); REF и
-параметры вписываются в копию. Вывод — /kaggle/working/out: lora/, gguf/, бенч до и после,
+Пушит его saltic_coder/launch.py (кнопка: Actions → saltic-coder → Run workflow); пакет
+saltic_coder (архивом) и параметры вписываются в копию. Вывод — /kaggle/working/out: lora/, gguf/, бенч до и после,
 статистика данных; returncode.txt — код обучения (0 — дошло до конца).
 """
 
+import base64
+import io
 import os
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
-REF = os.environ.get("SALTIC_CODER_REF", "main")
+PACKAGE = os.environ.get("SALTIC_CODER_PACKAGE", "")  # saltic_coder: tar.gz в base64 от launch
 TRAIN_ARGS = os.environ.get("SALTIC_CODER_ARGS", "")  # доп. аргументы saltic_coder.train
 COLLECT_ARGS = os.environ.get("SALTIC_CODER_COLLECT", "")  # доп. аргументы saltic_coder.collect
 # доучивание (ZEP-152): launch подключает адаптер прошлого прогона набором данных Kaggle
@@ -49,8 +52,13 @@ def find_lora():
 
 def main():
     TEMP.mkdir(parents=True, exist_ok=True)
-    stage(f"клоны: Maggot ({REF}) — код обучения; saltic, saltic-soft, saltic-registry — данные и компилятор")
-    maggot = clone("maggot", REF, "50")
+    stage(
+        "пакет saltic_coder — код обучения; клоны saltic, saltic-soft, saltic-registry — данные и компилятор"
+    )
+    code_dir = TEMP / "saltic-coder"
+    with tarfile.open(fileobj=io.BytesIO(base64.b64decode(PACKAGE)), mode="r:gz") as tar:
+        tar.extractall(code_dir, filter="data")
+    print(f"  · saltic_coder: {sum(1 for _ in code_dir.rglob('*'))} файлов", flush=True)
     repos = [clone(name) for name in LANG]
     home = repos[0]
     compiler = home / "bootstrap" / "saltic"
@@ -69,7 +77,7 @@ def main():
     }
 
     def step(*args):
-        return subprocess.run([sys.executable, "-m", *args], cwd=maggot, env=quiet, check=False).returncode
+        return subprocess.run([sys.executable, "-m", *args], cwd=code_dir, env=quiet, check=False).returncode
 
     data, out = WORK / "data", WORK / "out"
     stage("самопроверка бенча: эталоны собираются и проходят, мусор не засчитан — иначе судье верить нельзя")

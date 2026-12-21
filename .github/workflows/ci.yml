@@ -1,0 +1,24 @@
+name: ci
+# Линтер, тесты и самопроверка бенча: эталоны и 205 учебных программ собираются компилятором
+# Saltic и печатают ожидаемое, кривой код не засчитан.
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q ruff pytest
+      - run: ruff format --check . && ruff check .
+      - run: python -m pytest -q -p no:cacheprovider
+      - run: python -m saltic_coder.bench --self-test --compiler "$(tools/install_saltic.sh)"
