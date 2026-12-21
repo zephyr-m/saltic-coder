@@ -9,6 +9,8 @@ CELLS = [
 ("md", """# Saltic Coder: дообучение Gemma 4 E2B на Saltic (Kaggle)
 
 1. Справа в **Settings**: Accelerator → **GPU T4 x2** (или P100), **Internet → On**.
+   Репозиторий saltic-coder приватный: **Add-ons → Secrets** → секрет `GITHUB_TOKEN`
+   (токен GitHub с доступом на чтение saltic-coder) и галочка «прикрепить к ноутбуку».
 2. **Run All**. Или **Save Version → Save & Run All**: тогда идёт в фоне до конца сессии, а всё из `/kaggle/working` сохраняется в выход версии.
 3. Готовое лежит в `/kaggle/working/out`: адаптер LoRA, GGUF `Q4_K_M` под 4 ГБ видеопамяти и отчёты бенча до и после.
 
@@ -37,9 +39,16 @@ WORK           = "/kaggle/working\""""),
 
 ("code", """import os, subprocess, sys, glob, shutil, json
 os.chdir(WORK)
+# saltic-coder приватный: токен берётся из секрета Kaggle GITHUB_TOKEN (Add-ons → Secrets)
+try:
+    from kaggle_secrets import UserSecretsClient
+    TOKEN = UserSecretsClient().get_secret("GITHUB_TOKEN")
+except Exception:
+    TOKEN = ""
 for name in ["saltic-coder"] + REPOS:
     if not os.path.exists(name):
-        subprocess.run(["git", "clone", "-q", "--depth", "1", f"https://github.com/zephyr-m/{name}"], check=True)
+        auth = f"{TOKEN}@" if TOKEN else ""
+        subprocess.run(["git", "clone", "-q", "--depth", "1", f"https://{auth}github.com/zephyr-m/{name}"], check=True)
 SALTIC_HOME = f"{WORK}/saltic"
 os.chmod(f"{SALTIC_HOME}/bootstrap/saltic", 0o755)
 os.chmod(os.path.realpath(f"{SALTIC_HOME}/bootstrap/saltic"), 0o755)

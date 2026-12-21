@@ -9,9 +9,12 @@
 
 ## Как запустить
 
-1. На [kaggle.com](https://www.kaggle.com) → **Create → Notebook → File → Import Notebook**,
-   вставить ссылку на `notebooks/kaggle_train.ipynb` из этого репозитория.
+1. Скачать `notebooks/kaggle_train.ipynb`. На [kaggle.com](https://www.kaggle.com) →
+   **Create → Notebook → File → Import Notebook** → загрузить файл.
 2. Справа в **Settings**: Accelerator → **GPU T4 x2**, **Internet → On**.
+   Репозиторий приватный, поэтому **Add-ons → Secrets** → секрет `GITHUB_TOKEN`
+   (fine-grained токен GitHub: только saltic-coder, Contents — read) и прикрепить его
+   к ноутбуку. Если сделать репозиторий публичным, секрет не нужен.
 3. **Save Version → Save & Run All**. Ноутбук сам клонирует `saltic`, `saltic-soft`
    и `saltic-registry`, соберёт датасет, прогонит бенч до обучения, обучит,
    прогонит бенч после и сохранит результат.
