@@ -31,6 +31,8 @@ from saltic_coder import kaggle as kaggle_run
 
 ROOT = Path(__file__).resolve().parents[1]
 HF_REPO = "saltic-coder"  # модель на Hugging Face: <пользователь токена>/saltic-coder
+BASE_TAG = "gemma4-e2b"  # база в имени файла: адаптер подходит только к ней
+PUSHED = re.compile(r"[Kk]ernel version (\d+)")  # «Kernel version 5 successfully pushed»
 
 SLUG = "saltic-coder"
 EVERY = 600  # с между обновлениями хода прогона на GitHub
@@ -213,8 +215,21 @@ def upload_lora(version, work):
     sys.exit(1)
 
 
-def to_hub(out, label, env=os.environ):
-    """GGUF и адаптер из вывода → Hugging Face, одним коммитом с подписью прогона. Нет токена — молчит."""
+def model_name(version):
+    """Имя модели в Hugging Face: проект, база, версия Kaggle, где учился адаптер."""
+    return f"{SLUG}-{BASE_TAG}-v{version}"
+
+
+def hub_path(f, name):
+    """gemma-4-E2B-it.Q4_K_M.gguf → saltic-coder-gemma4-e2b-v4.Q4_K_M.gguf; адаптер — в <имя>-lora/."""
+    if f.suffix == ".gguf":
+        return f"{name}.{f.name.split('.')[-2]}.gguf"
+    return f"{name}-lora/{f.name}"
+
+
+def to_hub(out, label, name, env=os.environ):
+    """GGUF и адаптер из вывода → Hugging Face под именем name, одним коммитом с подписью прогона.
+    Нет токена — молчит."""
     token = env.get("HF_TOKEN")
     files = sorted(out.rglob("*.gguf")) + sorted(p for p in out.rglob("lora/*") if p.is_file())
     if not token or not files:
@@ -224,12 +239,7 @@ def to_hub(out, label, env=os.environ):
     api = HfApi(token=token)
     repo = f"{api.whoami()['name']}/{HF_REPO}"
     api.create_repo(repo, private=True, exist_ok=True)
-    ops = [
-        CommitOperationAdd(
-            path_in_repo=f.name if f.suffix == ".gguf" else f"lora/{f.name}", path_or_fileobj=f
-        )
-        for f in files
-    ]
+    ops = [CommitOperationAdd(path_in_repo=hub_path(f, name), path_or_fileobj=f) for f in files]
     api.create_commit(repo, operations=ops, commit_message=label)
     print(f"Hugging Face: {len(ops)} файлов → https://huggingface.co/{repo}", flush=True)
     return repo
@@ -262,6 +272,7 @@ def main(argv=None):
     )
     a = ap.parse_args(argv)
     when = time.strftime("%d.%m %H:%M UTC", time.gmtime())
+    version = a.attach
     if a.attach:
         kid = (
             f"{kaggle_run.USER}/{SLUG}/{a.attach}"  # без версии Kaggle берёт последнюю — она может быть не та
@@ -277,7 +288,10 @@ def main(argv=None):
         kid = kernel(work, train_args, collect_args, lora)
         what = f"доучивание версии {a.from_version}" if a.from_version else "обучение"
         progress = Progress(f"saltic-coder: {what} на Kaggle, {when}")
-        kaggle_run._kaggle("kernels", "push", "-p", str(work), "--accelerator", kaggle_run.ACCELERATOR)
+        pushed = kaggle_run._kaggle(
+            "kernels", "push", "-p", str(work), "--accelerator", kaggle_run.ACCELERATOR
+        )
+        version = (PUSHED.findall(pushed) or ["?"])[-1]
     progress.follow(kid, a.out / "kaggle-live.log")
     status = kaggle_run._wait(kid, time.time() + a.hours * 3600, on_poll=progress)
     progress.stop()
@@ -299,7 +313,10 @@ def main(argv=None):
         )
         progress.close(ok=False)
         sys.exit(1)
-    repo = to_hub(a.out, f"{kid}: {json.dumps(seen.get('after', {}), ensure_ascii=False)}")
+    # только сборка GGUF — модель той версии, где учился адаптер; иначе — этого прогона
+    trained = a.from_version if "--export-only" in a.train_args else version
+    label = f"{kid} (версия {version}): {json.dumps(seen.get('after', {}), ensure_ascii=False)}"
+    repo = to_hub(a.out, label, model_name(trained))
     if repo:
         kaggle_run._note("notice", f"модель на Hugging Face: https://huggingface.co/{repo}")
     progress.close(ok=True)
