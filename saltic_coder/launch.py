@@ -216,12 +216,13 @@ def upload_lora(version, work):
 
 
 def model_name(version):
-    """Имя модели в Hugging Face: проект, база, версия Kaggle, где учился адаптер."""
+    """Имя модели в Hugging Face: проект, база, версия модели (поколение: 0.2, 0.3…), не номер
+    ноутбука Kaggle — там считаются и отменённые прогоны."""
     return f"{SLUG}-{BASE_TAG}-v{version}"
 
 
 def hub_path(f, name):
-    """gemma-4-E2B-it.Q4_K_M.gguf → saltic-coder-gemma4-e2b-v4.Q4_K_M.gguf; адаптер — в <имя>-lora/."""
+    """gemma-4-E2B-it.Q4_K_M.gguf → saltic-coder-gemma4-e2b-v0.2.Q4_K_M.gguf; адаптер — в <имя>-lora/."""
     if f.suffix == ".gguf":
         return f"{name}.{f.name.split('.')[-2]}.gguf"
     return f"{name}-lora/{f.name}"
@@ -265,6 +266,7 @@ def main(argv=None):
         metavar="ВЕРСИЯ",
         help="не пушить новую версию, а следить за идущей версией N (лог, итог, бенч)",
     )
+    ap.add_argument("--model-version", help="версия модели в имени файла на Hugging Face, например 0.3")
     ap.add_argument(
         "--from-version",
         metavar="ВЕРСИЯ",
@@ -313,10 +315,9 @@ def main(argv=None):
         )
         progress.close(ok=False)
         sys.exit(1)
-    # только сборка GGUF — модель той версии, где учился адаптер; иначе — этого прогона
-    trained = a.from_version if "--export-only" in a.train_args else version
-    label = f"{kid} (версия {version}): {json.dumps(seen.get('after', {}), ensure_ascii=False)}"
-    repo = to_hub(a.out, label, model_name(trained))
+    label = f"{kid} (версия Kaggle {version}): {json.dumps(seen.get('after', {}), ensure_ascii=False)}"
+    # без --model-version — номер ноутбука Kaggle с пометкой, чтобы не спутать с версией модели
+    repo = to_hub(a.out, label, model_name(a.model_version or f"kaggle{version}"))
     if repo:
         kaggle_run._note("notice", f"модель на Hugging Face: https://huggingface.co/{repo}")
     progress.close(ok=True)

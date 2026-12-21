@@ -241,12 +241,12 @@ def test_hub_silent_without_token(tmp_path):
 
 def test_model_named_by_base_and_version(tmp_path):
     # Given GGUF от Unsloth с именем базы, When выгрузка, Then имя — проект, база и версия адаптера.
-    name = launch.model_name("4")
-    assert name == "saltic-coder-gemma4-e2b-v4"
+    name = launch.model_name("0.2")
+    assert name == "saltic-coder-gemma4-e2b-v0.2"
     gguf = tmp_path / "gemma-4-E2B-it.Q4_K_M.gguf"
-    assert launch.hub_path(gguf, name) == "saltic-coder-gemma4-e2b-v4.Q4_K_M.gguf"
+    assert launch.hub_path(gguf, name) == "saltic-coder-gemma4-e2b-v0.2.Q4_K_M.gguf"
     assert (
         launch.hub_path(tmp_path / "adapter_config.json", name)
-        == "saltic-coder-gemma4-e2b-v4-lora/adapter_config.json"
+        == "saltic-coder-gemma4-e2b-v0.2-lora/adapter_config.json"
     )
     assert launch.PUSHED.findall("Kernel version 5 successfully pushed.") == ["5"]
