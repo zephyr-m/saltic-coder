@@ -49,7 +49,7 @@ jobs:
           if [ -n "$KAGGLE_API_TOKEN" ]; then unset KAGGLE_KEY KAGGLE_USERNAME; else unset KAGGLE_API_TOKEN; export KAGGLE_USERNAME="${KAGGLE_USERNAME:-zephyrmuldash}"; fi
           extra=(); if [ -n "$ATTACH" ]; then extra=(--attach "$ATTACH"); fi
           if [ -n "$FROM_VERSION" ]; then extra+=(--from-version "$FROM_VERSION"); fi
-          python -m saltic_coder.launch --train-args "$TRAIN_ARGS" "${extra[@]}" --out saltic-coder-out | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m saltic_coder.launch --train-args="$TRAIN_ARGS" "${extra[@]}" --out saltic-coder-out | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
