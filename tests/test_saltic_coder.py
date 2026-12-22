@@ -446,3 +446,29 @@ def test_hub_moves_tag_writes_row_and_checks_files(tmp_path, monkeypatch):
     ops = api.create_commit.call_args.kwargs["operations"]
     assert any(o.path_in_repo == "README.md" for o in ops)
     assert lost == ["m.BF16.gguf"]
+
+
+def test_telegram_sends_result_or_stays_silent(monkeypatch):
+    # Given бот и чат заданы, When прогон закрыт, Then итог уходит в sendMessage; без них — молчит.
+    sent = []
+
+    class Resp:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(launch.urllib.request, "urlopen", lambda req, timeout: sent.append(req) or Resp())
+    assert launch.telegram("итог", env={}) is False and not sent
+    env = {"TELEGRAM_BOT_TOKEN": "T", "TELEGRAM_CHAT_ID": "42"}
+    launch.Progress("прогон", env=env).close(ok=True, text="решено 11/14")
+    assert sent[0].full_url == "https://api.telegram.org/botT/sendMessage"
+    body = json.loads(sent[0].data)
+    assert body["chat_id"] == "42" and body["text"].startswith("✅ прогон\nрешено 11/14")
+
+
+def test_telegram_failure_does_not_break_run(monkeypatch):
+    # Given Телеграм недоступен, When отправка, Then прогон не падает.
+    def down(req, timeout):
+        raise launch.urllib.error.URLError("нет сети")
+
+    monkeypatch.setattr(launch.urllib.request, "urlopen", down)
+    assert launch.telegram("итог", env={"TELEGRAM_BOT_TOKEN": "T", "TELEGRAM_CHAT_ID": "1"}) is False

@@ -71,6 +71,7 @@ class Progress:
     Нет GITHUB_TOKEN (запуск с машины) — молчит. Сбой GitHub прогон не роняет."""
 
     def __init__(self, title, env=os.environ):
+        self.title, self.env = title, env
         self.token, self.repo = env.get("GITHUB_TOKEN"), env.get("GITHUB_REPOSITORY")
         self.issue = self.comment = None
         self.last = 0.0
@@ -135,10 +136,33 @@ class Progress:
             made = self._api("POST", f"issues/{self.issue}/comments", body)
             self.comment = made and made["id"]
 
-    def close(self, ok):
+    def close(self, ok, text=""):
+        run = f"{self.env.get('GITHUB_SERVER_URL', '')}/{self.repo}/actions/runs/{self.env.get('GITHUB_RUN_ID', '')}"
+        telegram(f"{'✅' if ok else '❌'} {self.title}\n{text}\n{run if self.repo else ''}".strip(), self.env)
         if self.issue:
             reason = "completed" if ok else "not_planned"
             self._api("PATCH", f"issues/{self.issue}", {"state": "closed", "state_reason": reason})
+
+
+def telegram(text, env=os.environ):
+    """Итог прогона — в Телеграм своим ботом (ZEP-193). Нет TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID — молчит;
+    сбой Телеграма прогон не роняет."""
+    token, chat = env.get("TELEGRAM_BOT_TOKEN"), env.get("TELEGRAM_CHAT_ID")
+    if not token or not chat:
+        return False
+    body = json.dumps({"chat_id": chat, "text": text[:4000], "disable_web_page_preview": True}).encode()
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/sendMessage",
+        data=body,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        urllib.request.urlopen(req, timeout=20).close()
+    except (urllib.error.URLError, OSError) as e:
+        print(f"Телеграм: не отправилось ({type(e).__name__})", flush=True)  # токен в текст не попадает
+        return False
+    print("Телеграм: итог отправлен", flush=True)
+    return True
 
 
 def package():
@@ -352,7 +376,7 @@ def main(argv=None):
         kaggle_run._note(
             "error", f"Kaggle: {kid} не дошёл до бенча после обучения ({why}); хвост лога:\n{tail}"
         )
-        progress.close(ok=False)
+        progress.close(ok=False, text=f"Kaggle {kid}: не дошёл до бенча ({why})")
         sys.exit(1)
     label = f"{kid} (версия Kaggle {version}): {json.dumps(seen.get('after', {}), ensure_ascii=False)}"
     # без --model-version — номер ноутбука Kaggle с пометкой, чтобы не спутать с версией модели
@@ -374,7 +398,7 @@ def main(argv=None):
     repo, lost = hub or (None, [])
     if lost:
         kaggle_run._note("error", f"Hugging Face: после выгрузки нет {', '.join(lost)}")
-        progress.close(ok=False)
+        progress.close(ok=False, text=f"{name}: на Hugging Face нет {', '.join(lost)}")
         sys.exit(1)
     if repo:
         kaggle_run._note("notice", f"модель на Hugging Face: https://huggingface.co/{repo}")
@@ -383,7 +407,20 @@ def main(argv=None):
                 f"\n![графики {name}](https://huggingface.co/{repo}/resolve/main/charts/{chart.name})",
                 flush=True,
             )
-    progress.close(ok=True)
+    keys = ("solved", "tasks", "pass@1", "compile_rate")
+    if after and all(k in after for k in keys):
+        bench = (
+            f"бенч: решено {after['solved']}/{after['tasks']}, pass@1 {after['pass@1']:.0%}, "
+            f"сборка {after['compile_rate']:.0%}"
+        )
+    else:
+        bench = f"бенч: {json.dumps(after, ensure_ascii=False)}" if after else "сборка GGUF"
+    where = (
+        f"https://huggingface.co/{repo}/tree/{release_tag(a.model_version) or 'main'}"
+        if repo
+        else "в Hugging Face не выгружено"
+    )
+    progress.close(ok=True, text=f"{name}\n{bench}\n{where}")
 
 
 if __name__ == "__main__":
