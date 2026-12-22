@@ -1,0 +1,29 @@
+use io
+use core.group
+
+program() {
+    @numbers = [16, 17, 4, 3, 5, 2]
+    @size = group.count(numbers)
+    @line = ""
+    drum (numbers) {
+        @i = beat
+        @n = group.get(numbers, i)
+        @leader = yes
+        drum (size) {
+            ((beat > i) ○ (group.get(numbers, beat) >= n)) {
+                leader = no
+            }
+        }
+        (leader) {
+            (line == "") {
+                line = "{n}"
+                leader = no
+            }
+        }
+        (leader) {
+            line = "{line} {n}"
+        }
+    }
+    io.show(line)
+    out none
+}

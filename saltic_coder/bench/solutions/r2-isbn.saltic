@@ -1,0 +1,17 @@
+use io
+use core.str
+
+program() {
+    @isbn = "0306406152"
+    @sum = 0
+    drum (10) {
+        @digit = str.byte(isbn, beat) - 48
+        sum = sum + digit * (10 - beat)
+    }
+    (sum % 11 == 0) {
+        io.show("да")
+        out none
+    }
+    io.show("нет")
+    out none
+}

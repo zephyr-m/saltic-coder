@@ -1,0 +1,21 @@
+use io
+use core.group
+
+program() {
+    @numbers = [1, 7, 3, 6, 5, 6]
+    @total = 0
+    drum (numbers) {
+        total = total + group.get(numbers, beat)
+    }
+    @left = 0
+    @found = -1
+    drum (numbers) {
+        @n = group.get(numbers, beat)
+        ((found == -1) ○ (left == total - left - n)) {
+            found = beat
+        }
+        left = left + n
+    }
+    io.show("{found}")
+    out none
+}
