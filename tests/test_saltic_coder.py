@@ -8,6 +8,7 @@ import base64
 import io
 import json
 import tarfile
+from unittest import mock
 
 import pytest
 
@@ -308,3 +309,36 @@ def test_charts_parse_training_and_selfplay(tmp_path):
     assert got["награда"] == [(29, 0.175)] and got["длина"] == [(29, 235.1)]
     pytest.importorskip("matplotlib")
     assert charts.draw(got, tmp_path / "c.png", "v").exists()
+
+
+def test_release_tag_only_for_final_versions():
+    assert launch.release_tag("0.4") == "v0.4"
+    assert launch.release_tag("0.4-r64-sft") is None
+    assert launch.release_tag(None) is None
+
+
+def test_hub_tags_then_deletes_prefix(monkeypatch):
+    pytest.importorskip("huggingface_hub")
+    from saltic_coder import hub  # noqa: PLC0415 — без huggingface_hub модуль не грузится
+
+    api = mock.MagicMock()
+    api.whoami.return_value = {"name": "Z"}
+    api.list_repo_files.return_value = [
+        "README.md",
+        "saltic-coder-gemma4-e2b-v0.2.Q4_K_M.gguf",
+        "saltic-coder-gemma4-e2b-v0.2-lora/adapter_config.json",
+        "saltic-coder-gemma4-e2b-v0.3.Q4_K_M.gguf",
+        "charts/saltic-coder-gemma4-e2b-v0.2.png",
+    ]
+    calls = []
+    api.create_tag.side_effect = lambda *a, **k: calls.append(("tag", k["tag"]))
+    api.create_commit.side_effect = lambda *a, **k: calls.append(("commit", k["operations"]))
+    monkeypatch.setenv("HF_TOKEN", "t")
+    monkeypatch.setattr(hub, "HfApi", lambda token: api)
+    hub.main(["--tag", "v0.2", "--tag", "v0.3", "--delete-prefix", "saltic-coder-gemma4-e2b-v0.2"])
+    assert [c[1] for c in calls[:2]] == ["v0.2", "v0.3"] and calls[2][0] == "commit"
+    gone = sorted(op.path_in_repo for op in calls[2][1])
+    assert gone == [
+        "saltic-coder-gemma4-e2b-v0.2-lora/adapter_config.json",
+        "saltic-coder-gemma4-e2b-v0.2.Q4_K_M.gguf",
+    ]

@@ -231,9 +231,14 @@ def hub_path(f, name):
     return f"{name}-lora/{f.name}"
 
 
-def to_hub(out, label, name, env=os.environ):
-    """GGUF и адаптер из вывода → Hugging Face под именем name, одним коммитом с подписью прогона.
-    Нет токена — молчит."""
+def release_tag(model_version):
+    """Тег версии на Hugging Face: v0.4 — да, промежуточные (0.4-r64-sft) и без версии — нет."""
+    return f"v{model_version}" if model_version and "-" not in model_version else None
+
+
+def to_hub(out, label, name, env=os.environ, tag=None):
+    """GGUF и адаптер из вывода → Hugging Face под именем name, одним коммитом с подписью прогона;
+    tag — тег версии на этот коммит. Нет токена — молчит."""
     token = env.get("HF_TOKEN")
     files = sorted(out.rglob("*.gguf")) + sorted(p for p in out.rglob("lora/*") if p.is_file())
     files += sorted(out.glob("charts/*.png"))
@@ -247,6 +252,9 @@ def to_hub(out, label, name, env=os.environ):
     ops = [CommitOperationAdd(path_in_repo=hub_path(f, name), path_or_fileobj=f) for f in files]
     api.create_commit(repo, operations=ops, commit_message=label)
     print(f"Hugging Face: {len(ops)} файлов → https://huggingface.co/{repo}", flush=True)
+    if tag:
+        api.create_tag(repo, tag=tag, exist_ok=True)
+        print(f"Hugging Face: тег {tag} → https://huggingface.co/{repo}/tree/{tag}", flush=True)
     return repo
 
 
@@ -331,7 +339,7 @@ def main(argv=None):
     # без --model-version — номер ноутбука Kaggle с пометкой, чтобы не спутать с версией модели
     name = model_name(a.model_version or f"kaggle{version}")
     chart = charts.draw(charts.parse(unmangle(log.stdout)), a.out / "charts" / f"{name}.png", name)
-    repo = to_hub(a.out, label, name)
+    repo = to_hub(a.out, label, name, tag=release_tag(a.model_version))
     if repo:
         kaggle_run._note("notice", f"модель на Hugging Face: https://huggingface.co/{repo}")
         if chart:  # в сводку прогона GitHub: картинка с Hugging Face

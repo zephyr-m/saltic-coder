@@ -4,7 +4,8 @@
         --rename-dir lora=saltic-coder-gemma4-e2b-v0.2-lora --card
 
 Всё одним коммитом: копия под новым именем и удаление старого (в Hugging Face переименование —
-это ровно оно). Токен — HF_TOKEN (запись), репозиторий — <пользователь токена>/saltic-coder.
+это ровно оно). --tag v0.2 ставит тег на голову main до коммита (прошлая версия остаётся
+в теге), --delete-prefix убирает её файлы из main. Токен — HF_TOKEN (запись), репозиторий — <пользователь токена>/saltic-coder.
 """
 
 import argparse
@@ -34,6 +35,14 @@ def main(argv=None):
     ap.add_argument(
         "--upload", action="append", default=[], metavar="ФАЙЛ=ПУТЬ", help="файл репозитория → в модель"
     )
+    ap.add_argument("--tag", action="append", default=[], metavar="ТЕГ", help="тег на голову main до коммита")
+    ap.add_argument(
+        "--delete-prefix",
+        action="append",
+        default=[],
+        metavar="ПРЕФИКС",
+        help="убрать из main файлы с префиксом",
+    )
     a = ap.parse_args(argv)
     api = HfApi(token=os.environ["HF_TOKEN"])
     repo = f"{api.whoami()['name']}/{HF_REPO}"
@@ -41,6 +50,13 @@ def main(argv=None):
     pairs = moves(files, [r.split("=", 1) for r in a.rename], [r.split("=", 1) for r in a.rename_dir])
     ops = [CommitOperationCopy(src_path_in_repo=old, path_in_repo=new) for old, new in pairs]
     ops += [CommitOperationDelete(path_in_repo=old) for old, _ in pairs]
+    for tag in a.tag:
+        api.create_tag(repo, tag=tag, exist_ok=True)
+        print(f"тег {tag} → https://huggingface.co/{repo}/tree/{tag}", flush=True)
+    gone = [f for f in files if any(f.startswith(x) for x in a.delete_prefix)]
+    ops += [CommitOperationDelete(path_in_repo=f) for f in gone]
+    for f in gone:
+        print(f"убираю из main: {f}", flush=True)
     for pair in a.upload:
         local, remote = pair.split("=", 1)
         ops.append(CommitOperationAdd(path_in_repo=remote, path_or_fileobj=local))
@@ -51,7 +67,7 @@ def main(argv=None):
     if not ops:
         print(f"{repo}: менять нечего; файлы: {files}", flush=True)
         return
-    api.create_commit(repo, operations=ops, commit_message="Имена v0.2 и карточка модели")
+    api.create_commit(repo, operations=ops, commit_message="Порядок в модели: имена, теги версий, карточка")
     print(f"готово: https://huggingface.co/{repo}", flush=True)
 
 
