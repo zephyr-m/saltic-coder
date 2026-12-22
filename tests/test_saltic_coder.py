@@ -290,3 +290,21 @@ def test_repairs_do_not_leak_bench():
     assert rows
     assert all(r["solution"] in programs for r in rows)
     assert not [r for r in rows if "/tmp" in r["prompt"]]
+
+
+def test_charts_parse_training_and_selfplay(tmp_path):
+    # Given строки лога обучения и самообучения, When разбор, Then точки по шагам, повторы — один раз.
+    from saltic_coder import charts  # noqa: PLC0415
+
+    log = (
+        "  шаг 10/127 (8%) · осталось ~43 мин · loss 0.2302 · сила шага 0.5699\n"
+        "  шаг 10/127 (8%) · осталось ~43 мин · loss 0.2302 · сила шага 0.5699\n"
+        "  ✔ ПРОВЕРКА на eval · шаг 100/127 (79%) · осталось ~9 мин · eval_loss 0.4126\n"
+        "  шаг 29 · осталось ~140 мин · награда 0.175 · разброс 0.3454 · длина 235.1\n"
+    )
+    got = charts.parse(log)
+    assert got["loss"] == [(10, 0.2302)]
+    assert got["eval_loss"] == [(100, 0.4126)]
+    assert got["награда"] == [(29, 0.175)] and got["длина"] == [(29, 235.1)]
+    pytest.importorskip("matplotlib")
+    assert charts.draw(got, tmp_path / "c.png", "v").exists()

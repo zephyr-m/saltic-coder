@@ -27,6 +27,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from saltic_coder import charts
 from saltic_coder import kaggle as kaggle_run
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -225,6 +226,8 @@ def hub_path(f, name):
     """gemma-4-E2B-it.Q4_K_M.gguf → saltic-coder-gemma4-e2b-v0.2.Q4_K_M.gguf; адаптер — в <имя>-lora/."""
     if f.suffix == ".gguf":
         return f"{name}.{f.name.split('.')[-2]}.gguf"
+    if f.suffix == ".png":
+        return f"charts/{f.name}"
     return f"{name}-lora/{f.name}"
 
 
@@ -233,6 +236,7 @@ def to_hub(out, label, name, env=os.environ):
     Нет токена — молчит."""
     token = env.get("HF_TOKEN")
     files = sorted(out.rglob("*.gguf")) + sorted(p for p in out.rglob("lora/*") if p.is_file())
+    files += sorted(out.glob("charts/*.png"))
     if not token or not files:
         return None
     from huggingface_hub import CommitOperationAdd, HfApi  # noqa: PLC0415 — нужен только при выгрузке
@@ -319,9 +323,16 @@ def main(argv=None):
         sys.exit(1)
     label = f"{kid} (версия Kaggle {version}): {json.dumps(seen.get('after', {}), ensure_ascii=False)}"
     # без --model-version — номер ноутбука Kaggle с пометкой, чтобы не спутать с версией модели
-    repo = to_hub(a.out, label, model_name(a.model_version or f"kaggle{version}"))
+    name = model_name(a.model_version or f"kaggle{version}")
+    chart = charts.draw(charts.parse(unmangle(log.stdout)), a.out / "charts" / f"{name}.png", name)
+    repo = to_hub(a.out, label, name)
     if repo:
         kaggle_run._note("notice", f"модель на Hugging Face: https://huggingface.co/{repo}")
+        if chart:  # в сводку прогона GitHub: картинка с Hugging Face
+            print(
+                f"\n![графики {name}](https://huggingface.co/{repo}/resolve/main/charts/{chart.name})",
+                flush=True,
+            )
     progress.close(ok=True)
 
 
