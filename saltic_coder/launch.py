@@ -294,6 +294,8 @@ def main(argv=None):
             "kernels", "push", "-p", str(work), "--accelerator", kaggle_run.ACCELERATOR
         )
         version = (PUSHED.findall(pushed) or ["?"])[-1]
+        if version != "?":  # без версии Kaggle смотрит на последнюю — её может запушить соседний прогон
+            kid = f"{kid}/{version}"
     progress.follow(kid, a.out / "kaggle-live.log")
     status = kaggle_run._wait(kid, time.time() + a.hours * 3600, on_poll=progress)
     progress.stop()

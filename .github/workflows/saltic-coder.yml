@@ -30,6 +30,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # BF16 весит ~10 ГБ, а у раннера свободно ~14: убираем чужие SDK (ещё ~25 ГБ)
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - run: pip install -q kaggle six huggingface_hub  # kaggle 2.2.5 забыл зависимость six
       - name: Обучение на Kaggle (GPU)
         shell: bash
