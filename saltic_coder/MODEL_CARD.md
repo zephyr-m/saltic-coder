@@ -54,17 +54,44 @@ Saltic и вывод программы, человек ничего не оце
 
 Не решены `words`, `reverse` и `join` — все три про строки.
 
-## Запуск
+## Запуск — скопируй одну строку
+
+Модель скачается сама при первом запуске, дальше берётся из кэша. Потом открой
+http://localhost:8080 — там чат, температура уже 0. Это же адрес API в формате OpenAI:
+`http://localhost:8080/v1/chat/completions`.
+
+**Q4 — 3,4 ГБ, влезает в 4 ГБ видеопамяти:**
 
 ```bash
-llama-server -m saltic-coder-gemma4-e2b-v0.2.Q8_0.gguf -ngl 99 -c 4096 --temp 0 --port 8080
+llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.2.Q4_K_M.gguf -ngl 99 -c 4096 --temp 0
 ```
 
-На 4 ГБ видеопамяти — `-ngl 20`: часть слоёв уйдёт на процессор.
+**Q8 — 5 ГБ, почти без потерь:**
 
-Спрашивай так же, как учили: задача одной фразой и в конце «Ответь кодом в одном блоке
-```saltic```», без режима рассуждений, температура 0. Например: «Напиши программу на Saltic,
-которая выводит сумму чисел от 1 до 100. Ответь кодом в одном блоке ```saltic```».
+```bash
+llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.2.Q8_0.gguf -ngl 99 -c 4096 --temp 0
+```
+
+**BF16 — 8,7 ГБ, полная точность:**
+
+```bash
+llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.2.BF16.gguf -ngl 99 -c 4096 --temp 0
+```
+
+Видеопамяти меньше, чем весит файл, — замени `-ngl 99` на `-ngl 20`: часть слоёв уйдёт на процессор.
+
+**NixOS, без установки llama.cpp** — то же самое через `nix shell`, например Q8:
+
+```bash
+nix shell nixpkgs#llama-cpp -c llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.2.Q8_0.gguf -ngl 99 -c 4096 --temp 0
+```
+
+**Как спрашивать** — так же, как учили: задача одной фразой, в конце «Ответь кодом в одном блоке
+```saltic```», без режима рассуждений. Например:
+
+```text
+Напиши программу на Saltic, которая выводит сумму чисел от 1 до 100. Ответь кодом в одном блоке ```saltic```
+```
 
 ## Известные ограничения
 
