@@ -9,6 +9,7 @@
 Чекпоинт — каждые --save-steps шагов в OUT/checkpoints: оборванный прогон продолжается с него.
 --from-lora ПАПКА (ZEP-152) — доучивание готового адаптера: модель грузится вместе с ним, новый
 адаптер не создаётся, а учится старый; --skip-bench-before — бенч «до» уже известен.
+--grpo-minutes N — вместо готовых ответов самообучение с компилятором (saltic_coder/grpo.py).
 """
 
 # isort: split
@@ -213,6 +214,9 @@ def main(argv=None):
     ap.add_argument(
         "--export-only", action="store_true", help="только GGUF из --from-lora: без обучения и бенча"
     )
+    ap.add_argument("--grpo-minutes", type=float, default=0, help="самообучение с компилятором, минут")
+    ap.add_argument("--grpo-generations", type=int, default=4, help="решений на задачу за шаг")
+    ap.add_argument("--grpo-max-new", type=int, default=512, help="токенов в решении")
     ap.add_argument("--gguf-tmp", dest="gguf_tmp", type=Path, default=Path("/kaggle/temp/gguf"))
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
@@ -254,14 +258,25 @@ def main(argv=None):
     else:
         model = new_lora(model, a.lora_r)
 
-    stage(4, "данные", "пары «задача → код на Saltic» из твоих репозиториев, в шаблоне чата модели")
-    ds = dataset(tokenizer, a.data)
-    note(f"train: {len(ds['train'])} примеров, eval: {len(ds['eval'])} (eval — файлы, которых нет в train)")
-    note("пример (начало):\n" + ds["train"][0]["text"][:600])
+    if a.grpo_minutes:
+        from saltic_coder import grpo  # noqa: PLC0415 — trl GRPO нужен только самообучению
 
-    stage(5, "обучение", "модель видит задачу и учится выдавать ответ; loss считается только по ответу")
-    print(LEGEND, flush=True)
-    stats = train(model, tokenizer, ds, a)
+        stage(4, "задачи для самообучения", "учебные программы: задача и ожидаемый вывод, без готового кода")
+        stage(
+            5, "самообучение с компилятором", "модель пишет решения, компилятор судит, удачные закрепляются"
+        )
+        stats = grpo.run(model, tokenizer, a, note)
+    else:
+        stage(4, "данные", "пары «задача → код на Saltic» из твоих репозиториев, в шаблоне чата модели")
+        ds = dataset(tokenizer, a.data)
+        note(
+            f"train: {len(ds['train'])} примеров, eval: {len(ds['eval'])} (eval — файлы, которых нет в train)"
+        )
+        note("пример (начало):\n" + ds["train"][0]["text"][:600])
+
+        stage(5, "обучение", "модель видит задачу и учится выдавать ответ; loss считается только по ответу")
+        print(LEGEND, flush=True)
+        stats = train(model, tokenizer, ds, a)
     (a.out / "train_stats.json").write_text(json.dumps(stats.metrics, indent=2), encoding="utf-8")
     note(f"итог обучения: {json.dumps(stats.metrics)}")
 

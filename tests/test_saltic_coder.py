@@ -266,3 +266,17 @@ def test_hub_moves_files_and_dirs():
         ("lora/a.json", "v0.2-lora/a.json"),
         ("lora/b.bin", "v0.2-lora/b.bin"),
     ]
+
+
+def test_grpo_judge_rewards(tmp_path):
+    # Given решения разного качества, When судья GRPO оценивает, Then решено — 1, собралось — 0.2, мусор — 0.
+    pytest.importorskip("trl")
+    from saltic_coder import grpo  # noqa: PLC0415 — без trl модуль не грузится
+
+    j = grpo.Judge("compiler", None, log=lambda _s: None)
+    verdicts = {"good": (True, True, ""), "built": (True, False, ""), "bad": (False, False, "")}
+    j.score = lambda text, _e, _w: (
+        grpo.REWARD_SOLVED if verdicts[text][1] else (grpo.REWARD_BUILT if verdicts[text][0] else 0.0)
+    )
+    got = j(None, [[{"content": "good"}], [{"content": "built"}], [{"content": "bad"}]], ["1", "1", "1"])
+    assert got == [1.0, 0.2, 0.0]
