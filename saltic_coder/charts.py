@@ -49,7 +49,17 @@ def draw(series, path, title):
     fig, axes = plt.subplots(len(names), 1, figsize=(9, 2.6 * len(names)), squeeze=False)
     for ax, name in zip(axes[:, 0], names, strict=True):
         steps, values = zip(*series[name], strict=True)
-        ax.plot(steps, values, marker="o" if len(steps) < 30 else None, linewidth=1.5)
+        if len(steps) < 30:
+            ax.plot(steps, values, marker="o", linewidth=1.5)
+        else:  # шаги шумят (задачи разные) — тонко сами точки, жирно скользящее среднее: тренд
+            ax.plot(steps, values, linewidth=0.6, alpha=0.35)
+            w = max(5, len(steps) // 15)
+            smooth = [
+                sum(values[max(0, i - w + 1) : i + 1]) / len(values[max(0, i - w + 1) : i + 1])
+                for i in range(len(values))
+            ]
+            ax.plot(steps, smooth, linewidth=2.2, label=f"среднее за {w} шагов")
+            ax.legend(loc="lower right", fontsize=8)
         ax.set_title(METRICS[name], fontsize=10, loc="left")
         ax.grid(alpha=0.3)
     axes[-1, 0].set_xlabel("шаг")
