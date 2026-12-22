@@ -293,6 +293,8 @@ def main(argv=None):
             collect_args, train_args = CONTINUE_COLLECT, f"{CONTINUE_TRAIN} {a.train_args}".strip()
         kid = kernel(work, train_args, collect_args, lora)
         what = f"доучивание версии {a.from_version}" if a.from_version else "обучение"
+        if "--export-only" in a.train_args:
+            what = f"сборка GGUF из версии {a.from_version}"
         progress = Progress(f"saltic-coder: {what} на Kaggle, {when}")
         pushed = kaggle_run._kaggle(
             "kernels", "push", "-p", str(work), "--accelerator", kaggle_run.ACCELERATOR

@@ -28,10 +28,10 @@ tags:
 
 | файл | точность | размер | когда брать |
 |---|---|---|---|
-| `saltic-coder-gemma4-e2b-v0.3.Q4_K_M.gguf` | 4 бита, v0.3 | 3,4 ГБ | новая версия; Q8/BF16 — позже |
-| `saltic-coder-gemma4-e2b-v0.2.Q4_K_M.gguf` | 4 бита | 3,4 ГБ | 4 ГБ видеопамяти, нужна скорость |
-| `saltic-coder-gemma4-e2b-v0.2.Q8_0.gguf` | 8 бит | 5,0 ГБ | почти без потерь, если влезает |
-| `saltic-coder-gemma4-e2b-v0.2.BF16.gguf` | полная (родная для Gemma) | ~10 ГБ | эталон для сравнения |
+| `saltic-coder-gemma4-e2b-v0.3.BF16.gguf` | полная (родная для Gemma) | 8,7 ГБ | **лучшее качество**; Saltic не смазан |
+| `saltic-coder-gemma4-e2b-v0.3.Q8_0.gguf` | 8 бит | 5,0 ГБ | почти без потерь, если влезает |
+| `saltic-coder-gemma4-e2b-v0.3.Q4_K_M.gguf` | 4 бита | 3,4 ГБ | влезает в 4 ГБ видеопамяти, но Saltic путает |
+| `saltic-coder-gemma4-e2b-v0.2.*.gguf` | те же три | | прошлая версия, для сравнения |
 
 Знание Saltic сидит в тонком слое адаптера, и сжатие бьёт по нему первым. Если Q4 путает
 синтаксис, сравни с Q8 и BF16 на той же задаче.
@@ -76,19 +76,19 @@ http://localhost:8080 — там чат, температура уже 0. Это
 **Q4 — 3,4 ГБ, влезает в 4 ГБ видеопамяти:**
 
 ```bash
-llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.2.Q4_K_M.gguf -ngl 99 -c 4096 --temp 0
+llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.3.Q4_K_M.gguf -ngl 99 -c 4096 --temp 0
 ```
 
 **Q8 — 5 ГБ, почти без потерь:**
 
 ```bash
-llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.2.Q8_0.gguf -ngl 99 -c 4096 --temp 0
+llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.3.Q8_0.gguf -ngl 99 -c 4096 --temp 0
 ```
 
 **BF16 — 8,7 ГБ, полная точность:**
 
 ```bash
-llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.2.BF16.gguf -ngl 99 -c 4096 --temp 0
+llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.3.BF16.gguf -ngl 99 -c 4096 --temp 0
 ```
 
 Видеопамяти меньше, чем весит файл, — замени `-ngl 99` на `-ngl 20`: часть слоёв уйдёт на процессор.
@@ -96,7 +96,7 @@ llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v
 **NixOS, без установки llama.cpp** — то же самое через `nix shell`, например Q8:
 
 ```bash
-nix shell nixpkgs#llama-cpp -c llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.2.Q8_0.gguf -ngl 99 -c 4096 --temp 0
+nix shell nixpkgs#llama-cpp -c llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.3.Q8_0.gguf -ngl 99 -c 4096 --temp 0
 ```
 
 **Как спрашивать** — так же, как учили: задача одной фразой, в конце «Ответь кодом в одном блоке
