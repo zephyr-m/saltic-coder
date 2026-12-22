@@ -60,7 +60,11 @@ MUTATIONS = {
 
 def clean(error, workdir):
     """Ошибка компилятора без временных путей и трассы самого компилятора: только то, что про код."""
+    # судья режет ошибку до 400 знаков — путь может оборваться посередине, поэтому регуляркой
     lines = [line.replace(f"{workdir}/", "") for line in error.splitlines()]
+    # обрыв на 400 знаках мог прийтись на сам путь: такую последнюю строку выкидываем
+    if lines and "/tmp" in lines[-1]:
+        lines.pop()
     return "\n".join(line for line in lines if not line.lstrip().startswith("путь:"))
 
 
