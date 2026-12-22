@@ -31,6 +31,9 @@ def main(argv=None):
     ap.add_argument("--rename", action="append", default=[], metavar="СТАРОЕ=НОВОЕ")
     ap.add_argument("--rename-dir", action="append", default=[], metavar="СТАРАЯ=НОВАЯ")
     ap.add_argument("--card", action="store_true", help="положить MODEL_CARD.md как README.md")
+    ap.add_argument(
+        "--upload", action="append", default=[], metavar="ФАЙЛ=ПУТЬ", help="файл репозитория → в модель"
+    )
     a = ap.parse_args(argv)
     api = HfApi(token=os.environ["HF_TOKEN"])
     repo = f"{api.whoami()['name']}/{HF_REPO}"
@@ -38,6 +41,9 @@ def main(argv=None):
     pairs = moves(files, [r.split("=", 1) for r in a.rename], [r.split("=", 1) for r in a.rename_dir])
     ops = [CommitOperationCopy(src_path_in_repo=old, path_in_repo=new) for old, new in pairs]
     ops += [CommitOperationDelete(path_in_repo=old) for old, _ in pairs]
+    for pair in a.upload:
+        local, remote = pair.split("=", 1)
+        ops.append(CommitOperationAdd(path_in_repo=remote, path_or_fileobj=local))
     if a.card:
         ops.append(CommitOperationAdd(path_in_repo="README.md", path_or_fileobj=CARD))
     for old, new in pairs:
