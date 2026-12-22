@@ -15,6 +15,8 @@ import modal
 
 REPO = "Zephyr-M/saltic-coder"
 GGUF = os.environ.get("SALTIC_GGUF", "saltic-coder-gemma4-e2b-v0.2.BF16.gguf")
+# T4 (16 ГБ) Modal даёт без карты оплаты, L4 — только с ней; BF16 (8,7 ГБ) влезает и в T4
+GPU = os.environ.get("SALTIC_GPU", "T4")
 PORT = 8080
 
 image = modal.Image.from_registry("ghcr.io/ggml-org/llama.cpp:server-cuda", add_python="3.12").env(
@@ -25,7 +27,7 @@ app = modal.App("saltic-coder", image=image)
 
 
 @app.function(
-    gpu="L4",  # 24 ГБ: BF16 (8,7 ГБ) с запасом под контекст
+    gpu=GPU,
     volumes={"/models": models},
     secrets=[modal.Secret.from_name("saltic-api")],  # SALTIC_API_KEY — пароль на API
     scaledown_window=300,

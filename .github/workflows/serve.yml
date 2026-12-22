@@ -7,6 +7,9 @@ on:
       gguf:
         description: Файл модели на Hugging Face
         default: saltic-coder-gemma4-e2b-v0.2.BF16.gguf
+      gpu:
+        description: Видеокарта Modal (T4 — без карты оплаты; L4, A10G — нужна карта)
+        default: T4
 permissions:
   contents: read
 jobs:
@@ -24,7 +27,9 @@ jobs:
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
           SALTIC_API_KEY: ${{ secrets.SALTIC_API_KEY }}
           SALTIC_GGUF: ${{ inputs.gguf }}
+          SALTIC_GPU: ${{ inputs.gpu }}
         run: |
+          set -o pipefail  # иначе ошибку деплоя глотает tee
           if [ -z "$SALTIC_API_KEY" ]; then
             echo "::error::нет секрета SALTIC_API_KEY: без пароля API открыт всем и тратит твои деньги Modal"
             exit 1
