@@ -1,13 +1,15 @@
 """Самообучение с компилятором под боком (GRPO): модель пишет, компилятор судит, модель учится на своих удачах.
 
 Зовётся из train.py флагом --grpo-minutes N вместо обучения на готовых ответах. Задачи — учебные
-программы (programs/tasks.jsonl): на каждую модель пишет несколько решений, каждое собирается
+программы (programs/tasks.jsonl) и починка (programs/repairs.jsonl: сломанная программа и настоящая
+ошибка компилятора — модель учится читать ошибки). На каждую модель пишет несколько решений, каждое собирается
 компилятором Saltic и запускается. Награда: вывод совпал — 1, собралось — 0.2, не собралось — 0.
 GRPO сравнивает решения одной задачи между собой: лучше среднего — закрепить, хуже — ослабить.
 Задачи бенча сюда не попадают: бенч «после» остаётся честной проверкой.
 """
 
 import inspect
+import random
 import tempfile
 import time
 
@@ -19,6 +21,7 @@ from trl import GRPOConfig, GRPOTrainer
 from saltic_coder import bench
 
 REWARD_SOLVED, REWARD_BUILT = 1.0, 0.2
+REPAIRS_PER_KIND = 100  # починок одного вида: «забытый use» простой, им не забивать набор
 
 LEGEND = """  как читать строки самообучения:
   · решено / собралось — сколько из решений этого шага прошли компилятор и дали верный вывод.
@@ -28,15 +31,29 @@ LEGEND = """  как читать строки самообучения:
   · сила шага, шаг обучения — как в обычном обучении."""
 
 
-def tasks_dataset(path=bench.PROGRAMS):
-    """Учебные программы → подсказки для GRPO: вопрос как в бенче и ожидаемый вывод."""
+def repairs_sample(path, per_kind=REPAIRS_PER_KIND, seed=3407):
+    """Починки, не больше per_kind на вид ошибки."""
+    if not path.exists():
+        return []
+    rows = bench.load_tasks(path)
+    random.Random(seed).shuffle(rows)
+    kept, seen = [], {}
+    for r in rows:
+        seen[r["mutation"]] = seen.get(r["mutation"], 0) + 1
+        if seen[r["mutation"]] <= per_kind:
+            kept.append(r)
+    return kept
+
+
+def tasks_dataset(path=bench.PROGRAMS, repairs=bench.PROGRAMS.parent / "repairs.jsonl"):
+    """Учебные программы и починки → подсказки для GRPO: вопрос как в бенче и ожидаемый вывод."""
     rows = [
         {
             "prompt": [{"role": "user", "content": [{"type": "text", "text": bench.prompt(t)}]}],
             "expected": t["expected_stdout"],
             "task_id": t["id"],
         }
-        for t in bench.load_tasks(path)
+        for t in bench.load_tasks(path) + repairs_sample(repairs)
     ]
     return Dataset.from_list(rows)
 
@@ -133,9 +150,9 @@ def config(a, out):
 
 def run(model, tokenizer, a, note=print):
     ds = tasks_dataset()
-    note(
-        f"задач: {len(ds)} учебных программ; на каждую {a.grpo_generations} решения, до {a.grpo_max_new} токенов"
-    )
+    fixes = sum("~" in i for i in ds["task_id"])
+    note(f"из них починок по настоящей ошибке компилятора: {fixes}")
+    note(f"задач: {len(ds)}; на каждую {a.grpo_generations} решения, до {a.grpo_max_new} токенов")
     note(f"время: {a.grpo_minutes} мин; бенч сюда не входит — он проверит итог честно")
     print(LEGEND, flush=True)
     trainer = GRPOTrainer(

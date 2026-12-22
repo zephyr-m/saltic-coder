@@ -280,3 +280,13 @@ def test_grpo_judge_rewards(tmp_path):
     )
     got = j(None, [[{"content": "good"}], [{"content": "built"}], [{"content": "bad"}]], ["1", "1", "1"])
     assert got == [1.0, 0.2, 0.0]
+
+
+def test_repairs_do_not_leak_bench():
+    # Given задачи на починку, When их сверяют с бенчем, Then каждая — порча учебной программы, не бенча,
+    # и в ошибке нет временных путей.
+    rows = bench.load_tasks(bench.PROGRAMS.parent / "repairs.jsonl")
+    programs = {t["solution"] for t in bench.load_tasks(bench.PROGRAMS)}
+    assert rows
+    assert all(r["solution"] in programs for r in rows)
+    assert not [r for r in rows if "/tmp" in r["prompt"]]
