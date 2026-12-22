@@ -1,5 +1,6 @@
 ---
 base_model: unsloth/gemma-4-E2B-it
+base_model_relation: finetune
 license: apache-2.0
 language:
   - ru
@@ -9,9 +10,33 @@ pipeline_tag: text-generation
 tags:
   - saltic
   - code
+  - code-generation
   - gguf
   - lora
+  - qlora
+  - grpo
+  - trl
   - unsloth
+  - gemma4
+model-index:
+  - name: saltic-coder-gemma4-e2b-v0.3
+    results:
+      - task:
+          type: text-generation
+          name: Генерация кода на Saltic
+        dataset:
+          type: saltic-bench-r1
+          name: Saltic bench, ступень 1 (14 задач)
+        metrics:
+          - type: pass@1
+            value: 57.1
+            name: pass@1, %
+          - type: pass@4
+            value: 78.6
+            name: pass@4, %
+          - type: compile_rate
+            value: 85.7
+            name: собирается, %
 ---
 
 # Saltic Coder
@@ -56,8 +81,8 @@ v0.1 писала логику верно, но отдавала результ�
 
 ![v0.3: самообучение — средняя награда растёт с 0,44 до 0,62](https://huggingface.co/Zephyr-M/saltic-coder/resolve/main/charts/saltic-coder-gemma4-e2b-v0.3.png)
 
-v0.3 решила столько же задач бенча, но другие: строковые `words` и `join`, которых v0.2 не умела,
-теперь решены, а `fizzbuzz`, `lamp-enum` и `gcd` она забыла — подмешать их в следующее обучение.
+v0.3 решила столько же задач бенча, но другие: строковые `words`, `reverse` и `join`, которых v0.2
+не умела, теперь решены, а `fizzbuzz`, `lamp-enum` и `gcd` она забыла — подмешать их в следующее обучение.
 
 ![v0.2: доучивание на учебных программах](https://huggingface.co/Zephyr-M/saltic-coder/resolve/main/charts/saltic-coder-gemma4-e2b-v0.2.png)
 
@@ -67,7 +92,7 @@ v0.3 решила столько же задач бенча, но другие: 
 Saltic и вывод программы, человек ничего не оценивает. На задачу — 4 ответа, решено = прошёл
 хотя бы один (pass@4 = 79 %).
 
-Не решены `words`, `reverse` и `join` — все три про строки.
+v0.3 не решает `fizzbuzz`, `lamp-enum` и `gcd` — v0.2 их решала, при самообучении они забылись.
 
 ## Запуск — скопируй одну строку
 
@@ -112,7 +137,7 @@ nix shell nixpkgs#llama-cpp -c llama-server --hf-repo Zephyr-M/saltic-coder --hf
 
 - Знание пока держится на формате запроса: на свободный вопрос в чате модель может уйти в
   выдуманный синтаксис (`out` вместо `io.show`, диапазон в `drum`, переменная без `@`).
-- Строки — слабое место: `words`, `reverse`, `join` не решены.
+- Забывание: самообучение подтянуло строки, но выбило `fizzbuzz`, `lamp-enum` и `gcd`.
 - 14 задач бенча — мало; бенч растёт вместе с языком.
 
 ## Откуда
