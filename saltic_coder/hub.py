@@ -14,6 +14,7 @@ from pathlib import Path
 
 from huggingface_hub import CommitOperationAdd, CommitOperationCopy, CommitOperationDelete, HfApi
 
+from saltic_coder import card
 from saltic_coder.launch import HF_REPO
 
 CARD = Path(__file__).resolve().parent / "MODEL_CARD.md"
@@ -60,8 +61,11 @@ def main(argv=None):
     for pair in a.upload:
         local, remote = pair.split("=", 1)
         ops.append(CommitOperationAdd(path_in_repo=remote, path_or_fileobj=local))
-    if a.card:
-        ops.append(CommitOperationAdd(path_in_repo="README.md", path_or_fileobj=CARD))
+    if a.card:  # строки версий, которые дописали прогоны (ZEP-192), не теряем
+        text = CARD.read_text(encoding="utf-8")
+        if "README.md" in files:
+            text = card.keep(text, Path(api.hf_hub_download(repo, "README.md")).read_text(encoding="utf-8"))
+        ops.append(CommitOperationAdd(path_in_repo="README.md", path_or_fileobj=text.encode("utf-8")))
     for old, new in pairs:
         print(f"{old} → {new}", flush=True)
     if not ops:

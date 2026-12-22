@@ -27,7 +27,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from saltic_coder import charts
+from saltic_coder import card, charts
 from saltic_coder import kaggle as kaggle_run
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -232,13 +232,15 @@ def hub_path(f, name):
 
 
 def release_tag(model_version):
-    """Тег версии на Hugging Face: v0.4 — да, промежуточные (0.4-r64-sft) и без версии — нет."""
-    return f"v{model_version}" if model_version and "-" not in model_version else None
+    """Тег версии на Hugging Face: у любой названной версии, и у промежуточной (v0.4-r64-sft, ZEP-192)."""
+    return f"v{model_version}" if model_version else None
 
 
-def to_hub(out, label, name, env=os.environ, tag=None):
+def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=()):
     """GGUF и адаптер из вывода → Hugging Face под именем name, одним коммитом с подписью прогона;
-    tag — тег версии на этот коммит. Нет токена — молчит."""
+    card_row — строка версии в таблицу «Версии» README; tag — тег версии на этот коммит
+    (уже был — переезжает, чтобы повторный экспорт попал в тег). want — файлы, без которых
+    прогон неудачен: возвращаются те, которых в main нет. Нет токена — молчит."""
     token = env.get("HF_TOKEN")
     files = sorted(out.rglob("*.gguf")) + sorted(p for p in out.rglob("lora/*") if p.is_file())
     files += sorted(out.glob("charts/*.png"))
@@ -250,12 +252,29 @@ def to_hub(out, label, name, env=os.environ, tag=None):
     repo = f"{api.whoami()['name']}/{HF_REPO}"
     api.create_repo(repo, private=True, exist_ok=True)
     ops = [CommitOperationAdd(path_in_repo=hub_path(f, name), path_or_fileobj=f) for f in files]
+    if card_row:
+        try:
+            old = Path(api.hf_hub_download(repo, "README.md")).read_text(encoding="utf-8")
+        except Exception as e:  # карточки ещё нет или сеть: файлы важнее строки
+            print(f"Hugging Face: карточку не прочитать ({e}) — строку версии не пишу", flush=True)
+        else:
+            new = card.upsert(old, card_row)
+            if new != old:
+                ops.append(CommitOperationAdd(path_in_repo="README.md", path_or_fileobj=new.encode("utf-8")))
+                print(f"Hugging Face: в карточку, таблица «Версии»: {card_row}", flush=True)
     api.create_commit(repo, operations=ops, commit_message=label)
     print(f"Hugging Face: {len(ops)} файлов → https://huggingface.co/{repo}", flush=True)
     if tag:
-        api.create_tag(repo, tag=tag, exist_ok=True)
+        if tag in [t.name for t in api.list_repo_refs(repo).tags]:
+            api.delete_tag(repo, tag=tag)  # тег переезжает на свежий коммит
+        api.create_tag(repo, tag=tag)
         print(f"Hugging Face: тег {tag} → https://huggingface.co/{repo}/tree/{tag}", flush=True)
-    return repo
+    lost = card.missing(api.list_repo_files(repo), want)
+    print(
+        f"Hugging Face: проверка main — {'нет ' + ', '.join(lost) if lost else 'все нужные файлы на месте'}",
+        flush=True,
+    )
+    return repo, lost
 
 
 def summary(out):
@@ -339,7 +358,24 @@ def main(argv=None):
     # без --model-version — номер ноутбука Kaggle с пометкой, чтобы не спутать с версией модели
     name = model_name(a.model_version or f"kaggle{version}")
     chart = charts.draw(charts.parse(unmangle(log.stdout)), a.out / "charts" / f"{name}.png", name)
-    repo = to_hub(a.out, label, name, tag=release_tag(a.model_version))
+    after = seen.get("after")
+    row = None
+    if after and a.model_version:  # у экспорта бенча нет — строку не трогаем
+        how = f"доучивание версии Kaggle {a.from_version}" if a.from_version else "обучение с нуля"
+        row = card.row(a.model_version, f"авто: {how}; `{a.train_args.strip() or 'по умолчанию'}`", after)
+    hub = to_hub(
+        a.out,
+        label,
+        name,
+        tag=release_tag(a.model_version),
+        card_row=row,
+        want=card.expected(name, a.train_args),
+    )
+    repo, lost = hub or (None, [])
+    if lost:
+        kaggle_run._note("error", f"Hugging Face: после выгрузки нет {', '.join(lost)}")
+        progress.close(ok=False)
+        sys.exit(1)
     if repo:
         kaggle_run._note("notice", f"модель на Hugging Face: https://huggingface.co/{repo}")
         if chart:  # в сводку прогона GitHub: картинка с Hugging Face

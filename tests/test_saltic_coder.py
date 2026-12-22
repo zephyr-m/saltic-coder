@@ -339,10 +339,56 @@ def test_charts_parse_training_and_selfplay(tmp_path):
     assert charts.draw(got, tmp_path / "c.png", "v").exists()
 
 
-def test_release_tag_only_for_final_versions():
+def test_release_tag_for_every_named_version():
+    # Given промежуточная версия, When выгрузка, Then и у неё тег — точка отката (ZEP-192).
     assert launch.release_tag("0.4") == "v0.4"
-    assert launch.release_tag("0.4-r64-sft") is None
+    assert launch.release_tag("0.4-r64-sft") == "v0.4-r64-sft"
     assert launch.release_tag(None) is None
+
+
+CARD_TEXT = """# M
+
+## Версии
+
+| версия | что | бенч: решено | pass@1 | собирается |
+|---|---|---|---|---|
+| база | без обучения | 0 / 14 | 0 % | 0 % |
+| **v0.3** | самообучение | **11 / 14** | **57 %** | **86 %** |
+
+## Графики
+"""
+SUMMARY = {"tasks": 14, "solved": 11, "pass@1": 0.679, "compile_rate": 0.893}
+
+
+def test_card_row_added_once_then_replaced():
+    # Given карточка с таблицей «Версии», When прогон пишет строку дважды, Then строка одна и свежая.
+    from saltic_coder import card  # noqa: PLC0415
+
+    once = card.upsert(CARD_TEXT, card.row("0.4-r64-sft", "авто", SUMMARY))
+    twice = card.upsert(once, card.row("0.4-r64-sft", "авто 2", SUMMARY))
+    got = card.rows(twice)
+    assert got[-1] == "| v0.4-r64-sft | авто 2 | 11 / 14 | 68 % | 89 % |"
+    assert len(got) == 3 and twice.endswith("## Графики\n")
+
+
+def test_card_from_repo_keeps_rows_written_by_runs():
+    # Given на HF есть авто-строка, When hub --card кладёт карточку из репозитория, Then строка остаётся.
+    from saltic_coder import card  # noqa: PLC0415
+
+    hub = card.upsert(CARD_TEXT, card.row("0.4", "авто", SUMMARY))
+    assert card.rows(card.keep(CARD_TEXT, hub))[-1].startswith("| v0.4 |")
+    assert card.keep(CARD_TEXT, CARD_TEXT) == CARD_TEXT
+
+
+def test_missing_files_after_upload():
+    # Given экспорт Q8 и BF16 или обучение, When в main не всё, Then названо, чего нет.
+    from saltic_coder import card  # noqa: PLC0415
+
+    name = "saltic-coder-gemma4-e2b-v0.4"
+    export = card.expected(name, "--export-only --quant q8_0,bf16")
+    assert card.missing([f"{name}.Q8_0.gguf"], export) == [f"{name}.BF16.gguf"]
+    train = card.expected(name, "--grpo-minutes 150")
+    assert card.missing([f"{name}.Q4_K_M.gguf", f"{name}-lora/adapter_model.safetensors"], train) == []
 
 
 def test_hub_tags_then_deletes_prefix(monkeypatch):
@@ -370,3 +416,33 @@ def test_hub_tags_then_deletes_prefix(monkeypatch):
         "saltic-coder-gemma4-e2b-v0.2-lora/adapter_config.json",
         "saltic-coder-gemma4-e2b-v0.2.Q4_K_M.gguf",
     ]
+
+
+def test_hub_moves_tag_writes_row_and_checks_files(tmp_path, monkeypatch):
+    # Given тег версии уже есть, When повторная выгрузка, Then тег переезжает, строка в карточке, проверка main.
+    hf = pytest.importorskip("huggingface_hub")
+    api = mock.MagicMock()
+    api.whoami.return_value = {"name": "Z"}
+    old_tag = mock.Mock()
+    old_tag.name = "v0.4-r64-sft"
+    api.list_repo_refs.return_value.tags = [old_tag]
+    readme = tmp_path / "README.md"
+    readme.write_text(CARD_TEXT, encoding="utf-8")
+    api.hf_hub_download.return_value = str(readme)
+    api.list_repo_files.return_value = ["m.Q8_0.gguf"]
+    monkeypatch.setattr(hf, "HfApi", lambda token: api)
+    (tmp_path / "m.Q8_0.gguf").write_bytes(b"q")
+    _, lost = launch.to_hub(
+        tmp_path,
+        "v",
+        "m",
+        env={"HF_TOKEN": "t"},
+        tag="v0.4-r64-sft",
+        card_row="| v0.4-r64-sft | a | 1 / 1 | 1 % | 1 % |",
+        want=["m.Q8_0.gguf", "m.BF16.gguf"],
+    )
+    api.delete_tag.assert_called_once_with("Z/saltic-coder", tag="v0.4-r64-sft")
+    api.create_tag.assert_called_once_with("Z/saltic-coder", tag="v0.4-r64-sft")
+    ops = api.create_commit.call_args.kwargs["operations"]
+    assert any(o.path_in_repo == "README.md" for o in ops)
+    assert lost == ["m.BF16.gguf"]
