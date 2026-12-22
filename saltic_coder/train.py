@@ -207,7 +207,7 @@ def main(argv=None):
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--save-steps", type=int, default=100)
     ap.add_argument("--bench-n", type=int, default=4)
-    ap.add_argument("--quant", default="q4_k_m")
+    ap.add_argument("--quant", default="q4_k_m", help="кванты GGUF через запятую: q4_k_m,q8_0")
     ap.add_argument("--from-lora", type=Path, help="папка готового адаптера: доучиваем его, а не новый")
     ap.add_argument("--skip-bench-before", action="store_true", help="бенч «до» уже есть у прошлого прогона")
     ap.add_argument(
@@ -278,18 +278,25 @@ def main(argv=None):
 
 
 def export_gguf(model, tokenizer, a):
-    """GGUF на временном диске → в вывод только итоговый квант. Нет файла — громкий отказ."""
-    model.save_pretrained_gguf(str(a.gguf_tmp), tokenizer, quantization_method=a.quant)
+    """GGUF на временном диске → в вывод только итоговые кванты. Нет файла — громкий отказ."""
+    quants = [q.strip().lower() for q in a.quant.split(",") if q.strip()]
+    # Unsloth принимает и список: f16 собирается один раз, кванты — из него
+    model.save_pretrained_gguf(
+        str(a.gguf_tmp), tokenizer, quantization_method=quants if len(quants) > 1 else quants[0]
+    )
     (a.out / "gguf").mkdir(exist_ok=True)
     # Unsloth дописывает к папке «_gguf» (/kaggle/temp/gguf → gguf_gguf): прогон версии 4 искал
     # только в самой папке и молча потерял файл. Ищем во всех папках с этим началом.
     for d in a.gguf_tmp.parent.glob(f"{a.gguf_tmp.name}*"):
         for f in d.rglob("*.gguf"):
-            if a.quant.lower() in f.name.lower():
+            if any(q in f.name.lower() for q in quants):
                 shutil.move(f, a.out / "gguf" / f.name)
     found = sorted((a.out / "gguf").glob("*.gguf"))
     for f in found:
         note(f"{f.name}: {f.stat().st_size / 2**30:.2f} ГБ")
+    missing = [q for q in quants if not any(q in f.name.lower() for f in found)]
+    if missing:
+        raise SystemExit(f"GGUF {', '.join(missing)} не найден рядом с {a.gguf_tmp}")
     if not found:
         raise SystemExit(f"GGUF {a.quant} не найден рядом с {a.gguf_tmp} — в вывод ничего не попало")
     note(f"готово за {(time.time() - T0) / 60:.0f} мин")
