@@ -263,6 +263,9 @@ def summary(out):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--train-args", default="", help="доп. аргументы saltic_coder.train, например --epochs 2")
+    ap.add_argument(
+        "--collect-args", default="", help="доп. аргументы saltic_coder.collect, например --programs-repeat 3"
+    )
     ap.add_argument("--out", type=Path, default=ROOT / "runs" / "out" / SLUG)
     ap.add_argument("--hours", type=float, default=5.5, help="сколько ждать (лимит job GitHub — 6 ч)")
     ap.add_argument(
@@ -287,10 +290,11 @@ def main(argv=None):
     else:
         work = a.out / "kernel"
         shutil.rmtree(work, ignore_errors=True)
-        lora, collect_args, train_args = None, "", a.train_args
+        lora, collect_args, train_args = None, a.collect_args, a.train_args
         if a.from_version:
             lora = upload_lora(a.from_version, a.out / "lora-upload")
-            collect_args, train_args = CONTINUE_COLLECT, f"{CONTINUE_TRAIN} {a.train_args}".strip()
+            collect_args = f"{CONTINUE_COLLECT} {a.collect_args}".strip()
+            train_args = f"{CONTINUE_TRAIN} {a.train_args}".strip()
         kid = kernel(work, train_args, collect_args, lora)
         what = f"доучивание версии {a.from_version}" if a.from_version else "обучение"
         if "--export-only" in a.train_args:

@@ -15,6 +15,9 @@ on:
       model_version:
         description: Версия модели в имени на Hugging Face (0.3, 0.4…; пусто — номер ноутбука Kaggle)
         default: ""
+      collect_args:
+        description: Доп. аргументы saltic_coder.collect (например --programs-repeat 3)
+        default: ""
       from_version:
         description: Доучить адаптер этой версии Kaggle на учебных программах (пусто — учить с нуля)
         default: ""
@@ -45,6 +48,7 @@ jobs:
           ATTACH: ${{ inputs.attach }}
           FROM_VERSION: ${{ inputs.from_version }}
           MODEL_VERSION: ${{ inputs.model_version }}
+          COLLECT_ARGS: ${{ inputs.collect_args }}
         run: |
           if [ -z "$KAGGLE_API_TOKEN$KAGGLE_KEY" ]; then
             echo "::error::Нет ключа Kaggle в секретах репозитория (KAGGLE_API_TOKEN или KAGGLE_USERNAME + KAGGLE_KEY)"
@@ -56,7 +60,7 @@ jobs:
           extra=(); if [ -n "$ATTACH" ]; then extra=(--attach "$ATTACH"); fi
           if [ -n "$FROM_VERSION" ]; then extra+=(--from-version "$FROM_VERSION"); fi
           if [ -n "$MODEL_VERSION" ]; then extra+=(--model-version "$MODEL_VERSION"); fi
-          python -m saltic_coder.launch --train-args="$TRAIN_ARGS" "${extra[@]}" --out saltic-coder-out | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m saltic_coder.launch --train-args="$TRAIN_ARGS" --collect-args="$COLLECT_ARGS" "${extra[@]}" --out saltic-coder-out | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
