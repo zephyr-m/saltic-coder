@@ -1,0 +1,37 @@
+use io
+
+Game = Box {
+    Move = enum {
+        ROCK,
+        PAPER,
+        SCISSORS
+    }
+
+    skill beats(a, b) {
+        @one = (a == Move.ROCK) ○ (b == Move.SCISSORS)
+        @two = (a == Move.PAPER) ○ (b == Move.ROCK)
+        @three = (a == Move.SCISSORS) ○ (b == Move.PAPER)
+        out (one ○○ two) ○○ three
+    }
+
+    skill winner(a, b) {
+        (beats(a, b)) {
+            out 1
+        }
+        (beats(b, a)) {
+            out 2
+        }
+        out 0
+    }
+}
+
+program() {
+    @game = Game {}
+    @first = game.winner(Game.Move.ROCK, Game.Move.SCISSORS)
+    @second = game.winner(Game.Move.PAPER, Game.Move.SCISSORS)
+    @third = game.winner(Game.Move.ROCK, Game.Move.ROCK)
+    io.show("{first}")
+    io.show("{second}")
+    io.show("{third}")
+    out none
+}

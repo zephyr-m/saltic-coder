@@ -1,0 +1,20 @@
+use io
+
+program() {
+    drum (3) {
+        @row = beat
+        @line = ""
+        drum (3) {
+            @cell = 0
+            (beat == row) {
+                cell = 1
+            }
+            (beat > 0) {
+                line = "{line} "
+            }
+            line = "{line}{cell}"
+        }
+        io.show(line)
+    }
+    out none
+}

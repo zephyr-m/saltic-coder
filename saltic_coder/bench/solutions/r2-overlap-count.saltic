@@ -1,0 +1,14 @@
+use io
+use core.str
+
+program() {
+    @text = "abababa"
+    @count = 0
+    drum (str.count(text) - 2) {
+        (str.starts_at(text, "aba", beat)) {
+            count = count + 1
+        }
+    }
+    io.show("{count}")
+    out none
+}

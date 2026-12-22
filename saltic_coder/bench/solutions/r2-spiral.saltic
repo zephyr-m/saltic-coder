@@ -1,0 +1,43 @@
+use io
+use core.str
+use core.group
+
+program() {
+    @m = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+    @top = 0
+    @bottom = 2
+    @left = 0
+    @right = 2
+    @line = ""
+    drum (2) {
+        ((top <= bottom) ○ (left <= right)) {
+            drum (right - left + 1) {
+                @n = group.get(group.get(m, top), left + beat)
+                line = "{line}{n} "
+            }
+            top = top + 1
+            drum (bottom - top + 1) {
+                @n = group.get(group.get(m, top + beat), right)
+                line = "{line}{n} "
+            }
+            right = right - 1
+            (top <= bottom) {
+                drum (right - left + 1) {
+                    @n = group.get(group.get(m, bottom), right - beat)
+                    line = "{line}{n} "
+                }
+                bottom = bottom - 1
+            }
+            (left <= right) {
+                drum (bottom - top + 1) {
+                    @n = group.get(group.get(m, bottom - beat), left)
+                    line = "{line}{n} "
+                }
+                left = left + 1
+            }
+        }
+    }
+    @size = str.count(line)
+    io.show(str.slice(line, 0, size - 1))
+    out none
+}

@@ -1,0 +1,14 @@
+use io
+
+program() {
+    @sum = 0
+    @squares = 0
+    drum (10) {
+        @n = beat + 1
+        sum = sum + n
+        squares = squares + n * n
+    }
+    @diff = sum * sum - squares
+    io.show("{diff}")
+    out none
+}

@@ -1,0 +1,13 @@
+use io
+
+program() {
+    @a = 1
+    @b = 1
+    drum (9) {
+        @next = a + b
+        a = b
+        b = next
+    }
+    io.show("{b}")
+    out none
+}

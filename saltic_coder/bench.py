@@ -139,6 +139,18 @@ def run(generate, compiler, *, saltic_home=None, n=1, k=1, rung=None, report=Non
         "compile_rate": sum(r["compiled"] for r in rows) / max(1, sum(r["n"] for r in rows)),
         "solved": sum(1 for r in rows if r["passed"]),
     }
+    rungs = sorted({r["rung"] for r in rows})
+    if len(rungs) > 1:  # ступень 1 — 14 задач старого бенча: по ней сравнение с прошлыми версиями
+        summary["by_rung"] = {
+            str(g): {
+                "tasks": len(part),
+                "pass@1": sum(r["pass@1"] for r in part) / len(part),
+                f"pass@{k}": sum(r[f"pass@{k}"] for r in part) / len(part),
+                "solved": sum(1 for r in part if r["passed"]),
+            }
+            for g in rungs
+            for part in [[r for r in rows if r["rung"] == g]]
+        }
     log(json.dumps(summary, ensure_ascii=False, indent=2))
     if report:
         Path(report).parent.mkdir(parents=True, exist_ok=True)

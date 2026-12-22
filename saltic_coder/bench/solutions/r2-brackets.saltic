@@ -1,0 +1,36 @@
+use io
+use core.group
+use core.str
+
+Checker = Box {
+    skill balanced(text) {
+        @depth = 0
+        @ok = yes
+        drum (str.count(text)) {
+            (str.byte(text, beat) == 40) {
+                depth = depth + 1
+            }
+            (str.byte(text, beat) == 41) {
+                depth = depth - 1
+            }
+            (depth < 0) {
+                ok = no
+            }
+        }
+        out (ok) ○ (depth == 0)
+    }
+}
+
+program() {
+    @checker = Checker {}
+    @samples = ["(()())", "(()"]
+    drum (samples) {
+        (checker.balanced(group.get(samples, beat))) {
+            io.show("да")
+        }
+        ((checker.balanced(group.get(samples, beat))) == no) {
+            io.show("нет")
+        }
+    }
+    out none
+}

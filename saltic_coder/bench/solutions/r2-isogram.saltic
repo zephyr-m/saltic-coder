@@ -1,0 +1,22 @@
+use io
+use core.str
+
+program() {
+    @word = "machine"
+    @size = str.count(word)
+    @unique = yes
+    drum (size) {
+        @i = beat
+        drum (size) {
+            ((beat > i) ○ (str.byte(word, beat) == str.byte(word, i))) {
+                unique = no
+            }
+        }
+    }
+    (unique) {
+        io.show("да")
+        out none
+    }
+    io.show("нет")
+    out none
+}

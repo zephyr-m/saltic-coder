@@ -188,6 +188,34 @@ def test_programs_do_not_overlap_bench():
         assert "io.show" in code, p["id"]  # вывод программой, а не out — то, чего модели не хватило
 
 
+def test_bench_has_two_rungs_without_program_topics():
+    # ZEP-173 R1/R3: Given бенч, Then 14 задач ступени 1 и 36 ступени 2, и ни одна тема (имя без r1-/r2-)
+    # не совпадает с учебной программой.
+    tasks = bench.load_tasks()
+    assert len(bench.load_tasks(rung=1)) == 14 and len(bench.load_tasks(rung=2)) == 36
+    programs = {p["id"] for p in bench.load_tasks(bench.PROGRAMS)}
+    assert not {t["id"].split("-", 1)[1] for t in tasks} & programs
+
+
+def test_bench_summary_by_rung(tmp_path):
+    # ZEP-173 R4: Given ответы-эталоны, When бенч прогнан, Then сводка есть отдельно по каждой ступени.
+    tasks = tmp_path / "t.jsonl"
+    rows = [
+        {"id": f"r{g}-x{i}", "rung": g, "prompt": f"{g}{i}", "expected_stdout": "1", "solution": ""}
+        for g in (1, 2)
+        for i in range(2)
+    ]
+    tasks.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    bench.judge, real = (lambda code, exp, *a: (True, code.strip() == "ok", "1")), bench.judge
+    try:
+        summary, _ = bench.run(
+            lambda p, n: ["ok" if p.startswith("1") else "no"] * n, "cc", tasks=tasks, log=lambda *_: None
+        )
+    finally:
+        bench.judge = real
+    assert summary["by_rung"]["1"]["solved"] == 2 and summary["by_rung"]["2"]["solved"] == 0
+
+
 def test_program_example_is_bench_shaped():
     # Given учебная программа, When collect делает пример, Then вопрос — как в бенче, ответ — её код.
     ex = collect.program_examples(bench.PROGRAMS)

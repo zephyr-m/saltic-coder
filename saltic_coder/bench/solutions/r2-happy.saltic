@@ -1,0 +1,21 @@
+use io
+
+program() {
+    @n = 19
+    drum (20) {
+        @next = 0
+        drum (4) {
+            @d = n % 10
+            next = next + d * d
+            n = n / 10
+        }
+        n = next
+    }
+    (n == 1) {
+        io.show("счастливое")
+    }
+    ((n == 1) == no) {
+        io.show("несчастливое")
+    }
+    out none
+}

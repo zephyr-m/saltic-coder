@@ -1,0 +1,16 @@
+use io
+use core.str
+
+program() {
+    @packed = "a3b2c1"
+    @result = ""
+    drum (str.count(packed) / 2) {
+        @letter = str.letter(packed, beat * 2)
+        @times = str.byte(packed, beat * 2 + 1) - 48
+        drum (times) {
+            result = str.concat(result, letter)
+        }
+    }
+    io.show(result)
+    out none
+}

@@ -1,0 +1,24 @@
+use io
+
+Math = Box {
+    skill divisors_sum(n) {
+        @sum = 0
+        drum (n - 1) {
+            @d = beat + 1
+            (n % d == 0) {
+                sum = sum + d
+            }
+        }
+        out sum
+    }
+}
+
+program() {
+    @math = Math {}
+    ((math.divisors_sum(220) == 284) ○ (math.divisors_sum(284) == 220)) {
+        io.show("дружественные")
+        out none
+    }
+    io.show("нет")
+    out none
+}

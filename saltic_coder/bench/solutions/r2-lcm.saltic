@@ -1,0 +1,18 @@
+use io
+
+Math = Box {
+    skill gcd(a, b) {
+        (b == 0) {
+            out a
+        }
+        out gcd(b, a % b)
+    }
+}
+
+program() {
+    @math = Math {}
+    @g = math.gcd(12, 18)
+    @lcm = 12 * 18 / g
+    io.show("{lcm}")
+    out none
+}

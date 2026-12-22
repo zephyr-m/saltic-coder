@@ -1,0 +1,13 @@
+use io
+
+program() {
+    @count = 0
+    drum (100) {
+        @n = beat + 1
+        ((n % 7 == 0) ○ ((n % 5 == 0) == no)) {
+            count = count + 1
+        }
+    }
+    io.show("{count}")
+    out none
+}

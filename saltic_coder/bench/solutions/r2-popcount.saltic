@@ -1,0 +1,12 @@
+use io
+
+program() {
+    @n = 237
+    @ones = 0
+    drum (8) {
+        ones = ones + n % 2
+        n = n / 2
+    }
+    io.show("{ones}")
+    out none
+}

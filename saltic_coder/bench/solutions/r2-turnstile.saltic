@@ -1,0 +1,40 @@
+use io
+
+Turnstile = Box {
+    state = State.LOCKED,
+    passes = 0
+
+    State = enum {
+        LOCKED,
+        UNLOCKED
+    }
+
+    skill coin() {
+        state = State.UNLOCKED
+        out none
+    }
+
+    skill push() {
+        (state == State.LOCKED) {
+            out error.Locked
+        }
+        passes = passes + 1
+        state = State.LOCKED
+        out none
+    }
+}
+
+program() {
+    @gate = Turnstile {}
+    gate.push() rescue |err| {
+        io.show("{err}")
+        none
+    }
+    gate.coin()
+    gate.push()
+    gate.coin()
+    gate.push()
+    @passes = gate.passes
+    io.show("{passes}")
+    out none
+}

@@ -1,0 +1,17 @@
+use io
+use core.str
+
+program() {
+    @text = "helloWorldAgain"
+    @result = ""
+    drum (str.count(text)) {
+        @code = str.byte(text, beat)
+        ((code >= 65) ○ (code <= 90)) {
+            result = str.concat(result, "_")
+            code = code + 32
+        }
+        result = str.concat(result, str.from_byte(code))
+    }
+    io.show(result)
+    out none
+}

@@ -1,0 +1,15 @@
+use io
+use core.str
+
+program() {
+    @a = "karolin"
+    @b = "kathrin"
+    @diff = 0
+    drum (str.count(a)) {
+        ((str.byte(a, beat) == str.byte(b, beat)) == no) {
+            diff = diff + 1
+        }
+    }
+    io.show("{diff}")
+    out none
+}

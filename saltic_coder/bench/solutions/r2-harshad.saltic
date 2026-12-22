@@ -1,0 +1,28 @@
+use io
+use core.group
+
+Math = Box {
+    skill harshad(n) {
+        @sum = 0
+        @rest = n
+        drum (10) {
+            sum = sum + rest % 10
+            rest = rest / 10
+        }
+        out n % sum == 0
+    }
+}
+
+program() {
+    @math = Math {}
+    @numbers = [18, 19]
+    drum (numbers) {
+        (math.harshad(group.get(numbers, beat))) {
+            io.show("да")
+        }
+        ((math.harshad(group.get(numbers, beat))) == no) {
+            io.show("нет")
+        }
+    }
+    out none
+}

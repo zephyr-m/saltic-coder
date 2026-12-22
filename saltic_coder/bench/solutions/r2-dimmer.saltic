@@ -1,0 +1,23 @@
+use io
+
+Dimmer = Box {
+    level = 0
+
+    skill up() {
+        level = level + 30
+        (level > 100) {
+            level = 100
+        }
+        out none
+    }
+}
+
+program() {
+    @dimmer = Dimmer {}
+    drum (4) {
+        dimmer.up()
+    }
+    @level = dimmer.level
+    io.show("{level}")
+    out none
+}

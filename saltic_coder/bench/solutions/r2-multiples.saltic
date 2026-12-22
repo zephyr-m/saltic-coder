@@ -1,0 +1,12 @@
+use io
+
+program() {
+    @sum = 0
+    drum (100) {
+        ((beat % 3 == 0) ○○ (beat % 5 == 0)) {
+            sum = sum + beat
+        }
+    }
+    io.show("{sum}")
+    out none
+}

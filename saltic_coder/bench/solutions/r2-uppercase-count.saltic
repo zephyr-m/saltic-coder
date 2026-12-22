@@ -1,0 +1,15 @@
+use io
+use core.str
+
+program() {
+    @text = "Hello World ABC"
+    @count = 0
+    drum (str.count(text)) {
+        @code = str.byte(text, beat)
+        ((code >= 65) ○ (code <= 90)) {
+            count = count + 1
+        }
+    }
+    io.show("{count}")
+    out none
+}

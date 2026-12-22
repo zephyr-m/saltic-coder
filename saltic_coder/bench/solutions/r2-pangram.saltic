@@ -1,0 +1,18 @@
+use io
+use core.str
+
+program() {
+    @text = "the quick brown fox jumps over the lazy dog"
+    @all = yes
+    drum (26) {
+        ((str.contains(text, str.from_byte(97 + beat))) == no) {
+            all = no
+        }
+    }
+    (all) {
+        io.show("да")
+        out none
+    }
+    io.show("нет")
+    out none
+}

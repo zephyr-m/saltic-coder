@@ -1,0 +1,20 @@
+use io
+use core.str
+
+program() {
+    @text = "SaLtic"
+    @result = ""
+    drum (str.count(text)) {
+        @code = str.byte(text, beat)
+        @swapped = code
+        ((code >= 65) ○ (code <= 90)) {
+            swapped = code + 32
+        }
+        ((code >= 97) ○ (code <= 122)) {
+            swapped = code - 32
+        }
+        result = str.concat(result, str.from_byte(swapped))
+    }
+    io.show(result)
+    out none
+}

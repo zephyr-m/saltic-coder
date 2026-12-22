@@ -1,0 +1,21 @@
+use io
+use core.group
+
+program() {
+    @numbers = [3, -10, -7, 2, 5]
+    @size = group.count(numbers)
+    @best = group.get(numbers, 0) * group.get(numbers, 1)
+    drum (size) {
+        @i = beat
+        drum (size) {
+            (beat > i) {
+                @p = group.get(numbers, i) * group.get(numbers, beat)
+                (p > best) {
+                    best = p
+                }
+            }
+        }
+    }
+    io.show("{best}")
+    out none
+}

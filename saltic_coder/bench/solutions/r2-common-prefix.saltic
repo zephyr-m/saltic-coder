@@ -1,0 +1,18 @@
+use io
+use core.str
+use core.group
+
+program() {
+    @words = ["flower", "flow", "flight"]
+    @prefix = group.get(words, 0)
+    drum (words) {
+        @word = group.get(words, beat)
+        drum (str.count(prefix)) {
+            ((str.starts_with(word, prefix)) == no) {
+                prefix = str.slice(prefix, 0, str.count(prefix) - 1)
+            }
+        }
+    }
+    io.show(prefix)
+    out none
+}

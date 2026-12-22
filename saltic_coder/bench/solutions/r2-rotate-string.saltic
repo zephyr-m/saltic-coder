@@ -1,0 +1,9 @@
+use io
+use core.str
+
+program() {
+    @text = "abcdef"
+    @size = str.count(text)
+    io.show(str.concat(str.slice(text, 2, size), str.slice(text, 0, 2)))
+    out none
+}

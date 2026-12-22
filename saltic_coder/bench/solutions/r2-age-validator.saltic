@@ -1,0 +1,29 @@
+use io
+use core.group
+
+Validator = Box {
+    skill check(age) {
+        (age < 0) {
+            out error.Negative
+        }
+        (age > 150) {
+            out error.TooOld
+        }
+        out age
+    }
+}
+
+program() {
+    @validator = Validator {}
+    @ages = [25, -3, 200]
+    drum (ages) {
+        @age = validator.check(group.get(ages, beat)) rescue |err| {
+            io.show("{err}")
+            -1
+        }
+        (age >= 0) {
+            io.show("{age}")
+        }
+    }
+    out none
+}

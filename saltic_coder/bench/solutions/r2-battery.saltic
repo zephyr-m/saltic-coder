@@ -1,0 +1,28 @@
+use io
+use core.group
+
+Battery = Box {
+    charge = 100
+
+    skill drain(amount) {
+        (amount > charge) {
+            out error.Empty
+        }
+        charge = charge - amount
+        out none
+    }
+}
+
+program() {
+    @battery = Battery {}
+    @amounts = [30, 50, 40]
+    drum (amounts) {
+        battery.drain(group.get(amounts, beat)) rescue |err| {
+            io.show("{err}")
+            none
+        }
+    }
+    @left = battery.charge
+    io.show("{left}")
+    out none
+}

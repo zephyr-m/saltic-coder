@@ -1,0 +1,9 @@
+use io
+
+program() {
+    @total = 100
+    @weeks = total / 7
+    @days = total % 7
+    io.show("{weeks} недель {days} дня")
+    out none
+}
