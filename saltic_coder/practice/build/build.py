@@ -1,11 +1,12 @@
 """Условие + независимое решение + эталон MBPP → скрытые тесты. Тест берётся, только если оба ответа совпали."""
 import json,re,sys,random,subprocess,collections,functools
-C={r["id"]:r for r in json.load(open("cand.json"))}
+CAND,WS,OUT=sys.argv[1],sys.argv[2].split(","),sys.argv[3]
+C={r["id"]:r for r in json.load(open(CAND))}
 NEED=6
 def parse(l):
     # поле решения может содержать |, поэтому: id|sig|idx|текст|решение[|conv r...]
     i,sig,idx,rest=l.rstrip("\n").split("|",3); text,expr=rest.split("|",1); conv=None
-    m=re.search(r'\|((?:r==|r\.|"doesnt"|-1 if r==|"прямо).*)$',expr)
+    m=re.search(r'\|((?:r==|r\.|r or|"doesnt"|-1 if r==|"прямо).*)$',expr)
     if m: conv=m.group(1); expr=expr[:m.start()]
     return int(i),sig,[int(x) for x in idx.split(",")] if idx else None,text,expr,conv
 def state(t):
@@ -48,7 +49,7 @@ def bad(v):
     return True
 def main():
     from concurrent.futures import ThreadPoolExecutor
-    P=[parse(l) for f in ("w1.txt","w2.txt") for l in open(f) if l.strip()]
+    P=[parse(l) for f in WS for l in open(f) if l.strip()]
     def one(p):
         i,sig,idx,text,expr,conv=p; r=C.get(i)
         if not r: return p,None,"нет среди кандидатов"
@@ -93,7 +94,8 @@ def main():
         if len({type(x["e"]).__name__ for x in pick})>1: log.append((i,sig,"разные типы")); continue
         rows.append({"id":i,"sig":sig,"text":state(text),"tests":[[x["a"],x["e"]] for x in pick],"dis":len(dis),"n":len(ok)})
         if dis: log.append((i,sig,f"ок, но {len(dis)} расхождений из {len(ok)+len(dis)}: "+str((dis[0]["a"],dis[0]["m"],dis[0]["r"]))[:150]))
-    json.dump(rows,open("built.json","w"),ensure_ascii=False)
+    json.dump(rows,open(OUT,"w"),ensure_ascii=False)
     print(len(P),"написано →",len(rows),"с тестами")
-    for l in log: print(*l)
+    for l in log:
+        if "ок, но" not in str(l[2]) or "-v" in sys.argv: print(*l)
 main()
