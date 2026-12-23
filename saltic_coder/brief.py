@@ -130,23 +130,6 @@ def position(log):
     return n, None, ""
 
 
-def head(log):
-    """Одна строка «где мы» — под картинкой в Телеграме."""
-    n, share, detail = position(log)
-    if not n:
-        return "📍 подготовка" + (f": {detail}" if detail else "")
-    done = "" if share is None else f", {share:.0%} этапа"
-    return f"📍 этап {n}/{len(STEPS)}: {STEPS[n - 1]}{done}" + (f" · {detail}" if detail else "")
-
-
-def caption(name, status, log):
-    """Подпись под картинкой: какая модель и где она сейчас на всём пути."""
-    n, share, _ = position(log)
-    if not n and "queued" in status:
-        return f"🐣 {name}\n⏳ ждёт очереди на Kaggle"
-    return f"🐣 {name}\n{head(log)}" + ("" if share is None else f"\n{bar(share)}")
-
-
 def render(title, status, log, now=None):
     """Сводка для задачи GitHub: весь путь прогона списком и место, где он сейчас."""
     n, share, detail = position(log)

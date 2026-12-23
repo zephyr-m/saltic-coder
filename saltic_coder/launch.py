@@ -86,8 +86,7 @@ class Progress:
         self.token, self.repo = env.get("GITHUB_TOKEN"), env.get("GITHUB_REPOSITORY")
         self.issue = self.comment = None
         self.last = 0.0
-        self.message = None  # живое сообщение в Телеграме (ZEP-193)
-        self.told = self.drawn = None  # его подпись и что на картинке: (порций, экзамен); None — текст
+        self.log, self.sent = "", 0  # последний лог и сколько порций уже показано в Телеграме
         if self.token and self.repo:
             run = (
                 f"{env.get('GITHUB_SERVER_URL', '')}/{self.repo}/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
@@ -137,9 +136,9 @@ class Progress:
         if live and live.exists() and live.stat().st_size and not log.strip():
             log = unmangle(live.read_text(encoding="utf-8", errors="replace"))
         log = brief.plain(log)
-        self.tell(status, log)
-        if force:  # итоговая картинка остаётся в чате: следующие события её не убирают
-            self.message = None
+        self.log = log.replace("\\n", "\n")
+        if not force:  # последняя порция уйдёт с итогом
+            self.tell()
         if not self.issue or (not force and time.time() - self.last < EVERY):
             return
         self.last = time.time()
@@ -154,54 +153,37 @@ class Progress:
             made = self._api("POST", f"issues/{self.issue}/comments", body)
             self.comment = made and made["id"]
 
-    def tell(self, status, log):
-        """Живое сообщение в Телеграм, без звука: дашборд картинкой, под ней — где прогон сейчас (ZEP-201).
-        Картинка меняется, когда закончилась порция или бенч, подпись — на каждом опросе. До первой
-        порции рисовать нечего — только текст."""
-        log = log.replace("\\n", "\n")
-        text = brief.caption(self.name, status, log)
-        board = (len(dashboard.portions(log)), dashboard.exam(log))
-        if not board[0]:
-            board = None
-        if self.message and board == self.drawn:
-            if text != self.told:
-                field, method = ("caption", "editMessageCaption") if board else ("text", "editMessageText")
-                if bot(method, {"message_id": self.message, field: text}, self.env):
-                    self.told = text
-            return
-        photo = None
-        if board:
-            try:
-                photo = dashboard.draw(self.name, log, Path(tempfile.gettempdir()) / "dashboard.png")
-            except Exception as e:  # картинка не нарисовалась — прогон важнее, остаётся подпись
-                kaggle_run._note("warning", f"дашборд не нарисован: {type(e).__name__} {e}")
-        if photo and self.message and self.drawn:
-            media = {"type": "photo", "media": "attach://photo", "caption": text}
-            sent = bot("editMessageMedia", {"message_id": self.message, "media": media}, self.env, photo)
-            if sent:
-                self.told, self.drawn = text, board
-            return
-        if photo:
-            sent = bot("sendPhoto", {"caption": text, "disable_notification": True}, self.env, photo)
-        else:
-            sent = bot("sendMessage", {"text": text, "disable_notification": True}, self.env)
-        if sent:
-            if self.message:  # был текст, стала картинка
-                bot("deleteMessage", {"message_id": self.message}, self.env)
-            self.message = sent.get("result", {}).get("message_id")
-            self.told, self.drawn = text, board
+    def tell(self):
+        """Закончилась порция — новая картинка в Телеграм, без звука. Старые не правим и не удаляем:
+        по ним видно, как росли кривые (ZEP-201)."""
+        done = max(dashboard.portions(self.log), default=0)
+        if done > self.sent:
+            stage, share, _ = brief.position(self.log)
+            share = share if stage == 5 else 1  # после последней порции идёт уже бенч
+            text = f"🐣 {self.name}\nпорция {done} закончена, пройдено {share:.0%} обучения"
+            if self.picture(text, silent=True):
+                self.sent = done
+
+    def picture(self, text, silent):
+        """Дашборд с подписью новым сообщением; True — дошло. Рисовать нечего или сбой — False."""
+        try:
+            photo = dashboard.draw(self.name, self.log, Path(tempfile.gettempdir()) / "dashboard.png")
+        except Exception as e:  # прогон важнее картинки
+            kaggle_run._note("warning", f"дашборд не нарисован: {type(e).__name__} {e}")
+            return False
+        body = {"caption": text[:1000], "disable_notification": silent}
+        return bool(photo and bot("sendPhoto", body, self.env, photo))
 
     def event(self, text):
-        """Событие прогона — своим тихим сообщением; живое переезжает под него, чтобы быть последним."""
+        """Событие прогона — тихим сообщением."""
         telegram(text, self.env, silent=True)
-        if self.message:
-            bot("deleteMessage", {"message_id": self.message}, self.env)
-            self.message = None
 
     def close(self, ok, text=""):
         REPORTED.append(ok)
         run = f"{self.env.get('GITHUB_SERVER_URL', '')}/{self.repo}/actions/runs/{self.env.get('GITHUB_RUN_ID', '')}"
-        telegram(f"{'✅' if ok else '❌'} {self.title}\n{text}\n{run if self.repo else ''}".strip(), self.env)
+        text = f"{'✅' if ok else '❌'} {self.name}\n{text}\n{run if self.repo else ''}".strip()
+        if not (ok and self.picture(text, silent=False)):  # итог — картинкой с экзаменом, со звуком
+            telegram(text, self.env)
         if self.issue:
             reason = "completed" if ok else "not_planned"
             self._api("PATCH", f"issues/{self.issue}", {"state": "closed", "state_reason": reason})
@@ -425,6 +407,20 @@ def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=()):
     return repo, lost
 
 
+def past_exams(env=os.environ):
+    """Баллы прошлых версий с Hugging Face — в docs/bench: с ними сравнивает дашборд. Сбой не мешает."""
+    if not env.get("HF_TOKEN"):
+        return
+    from huggingface_hub import HfApi, snapshot_download  # noqa: PLC0415 — нужен только с ключом
+
+    try:
+        repo = f"{HfApi(token=env['HF_TOKEN']).whoami()['name']}/{HF_REPO}"
+        got = snapshot_download(repo, allow_patterns="bench/v*.json", token=env["HF_TOKEN"])
+        shutil.copytree(Path(got) / "bench", dashboard.BENCH, dirs_exist_ok=True)
+    except Exception as e:  # сравнение останется с версиями из репозитория
+        kaggle_run._note("warning", f"баллы прошлых версий не скачаны: {type(e).__name__}")
+
+
 def watch_on(version, a, env=os.environ):
     """Новый job того же workflow, который следит за версией version до конца; True — запущен."""
     inputs = {"attach": version, "train_args": a.train_args}
@@ -474,6 +470,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     when = time.strftime("%d.%m %H:%M UTC", time.gmtime())
     version = a.attach
+    past_exams()
     name = f"Saltic Coder v{a.model_version}" if a.model_version else "Saltic Coder"
     if a.attach:
         kid = (
@@ -562,12 +559,10 @@ def main(argv=None):
                 f"\n![графики {name}](https://huggingface.co/{repo}/resolve/main/charts/{chart.name})",
                 flush=True,
             )
-    keys = ("solved", "tasks", "pass@1", "compile_rate")
+    keys = ("solved", "tasks", "compile_rate")
+    was = "".join(f", у {v} было {n}" for v, n in dashboard.past(progress.name, n=1))
     if after and all(k in after for k in keys):
-        bench = (
-            f"бенч: решено {after['solved']}/{after['tasks']}, pass@1 {after['pass@1']:.0%}, "
-            f"сборка {after['compile_rate']:.0%}"
-        )
+        bench = f"решено {after['solved']} из {after['tasks']}{was}, код собрался в {after['compile_rate']:.0%} попыток"
     else:
         bench = f"бенч: {json.dumps(after, ensure_ascii=False)}" if after else "сборка GGUF"
     where = (
@@ -575,7 +570,7 @@ def main(argv=None):
         if repo
         else "в Hugging Face не выгружено"
     )
-    progress.close(ok=True, text=f"{name}\n{bench}\n{where}")
+    progress.close(ok=True, text=f"{bench}\n{where}")
 
 
 def guarded(argv=None):

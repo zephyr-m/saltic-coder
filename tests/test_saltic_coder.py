@@ -533,28 +533,35 @@ def test_brief_shows_whole_path():
     assert "✅ 4. задачи" in text and "▶️ 5. обучение" in text and "⬜ 6. бенч и файл модели" in text
     assert "23%" in text and "порция 2, пройдено 50%" in text and text.endswith("обновлено в 05:00")
     assert "решено 75%, собралось 100%" in text and "осталось" not in text
-    assert "порция 1, повторяет старое" in brief.head(GRPO_LOG.split("  · порция 2/8", maxsplit=1)[0])
+    assert brief.position(GRPO_LOG.split("  · порция 2/8", maxsplit=1)[0])[2] == "порция 1, повторяет старое"
     assert "очереди" in brief.render("прогон", "queued", "")
-    assert brief.head("▶ сбор данных\n") == "📍 подготовка: сбор данных"
+    assert brief.position("▶ сбор данных\n") == (0, None, "сбор данных")
 
 
 def test_brief_reads_new_lines_and_bench():
     # Given строки, где доля уже написана, и бенч этапа 6, When сводка, Then место в прогоне верное.
     start = GRPO_LOG.split("  · порция 1", maxsplit=1)[0]
     log = start + "  этап 5/6: 31% · порция 4: 70% · шаг 44 · награда 0.5\n"
-    assert brief.head(log) == "📍 этап 5/6: обучение, 31% этапа · порция 4, пройдено 70%"
-    assert "повторяет старое" in brief.head(
-        log + "  этап 5/6: 36% · порция 4: 100% · повтор старого · шаг 5/15\n"
+    assert brief.position(log) == (5, 0.31, "порция 4, пройдено 70%")
+    assert (
+        "повторяет старое"
+        in brief.position(log + "  этап 5/6: 36% · порция 4: 100% · повтор старого · шаг 5/15\n")[2]
     )
-    assert "порция 5, пройдено 0%" in brief.head(
-        log + "  · повтор старого\n  · этап 5/6: 37% · порция 5: 0% · начинаю порцию на 20 мин\n"
+    assert (
+        "порция 5, пройдено 0%"
+        in brief.position(
+            log + "  · повтор старого\n  · этап 5/6: 37% · порция 5: 0% · начинаю порцию на 20 мин\n"
+        )[2]
     )
     assert "⏭ 2. бенч до обучения — пропущен" in brief.render("x", "", "бенч до обучения — пропуск\n" + log)
     log += "ЭТАП 6/6 · бенч после и сохранение  (с начала 300 мин)\n"
     old = "✓ gcd   pass 3/4  компиляция 4/4\n"
     log += old + "бенч 2/50 · ✗ hello   pass 0/4  компиляция 4/4\n"
-    assert "4% этапа · бенч: задача 2/50, решено 1" in brief.head(log)
-    assert "собирает файл модели" in brief.head(log + "  · бенч закончен, адаптер LoRA сохранён; собираю\n")
+    assert brief.position(log) == (6, 0.04, "бенч: задача 2/50, решено 1")
+    assert (
+        "собирает файл модели"
+        in brief.position(log + "  · бенч закончен, адаптер LoRA сохранён; собираю\n")[2]
+    )
     assert launch.unmangle('{"stream_name":"stdout","time":1.5,"data":"  Ð¿Ð¾Ð²Ñ^BÐ¾Ñ^@ Ñ^AÑ') == "  повтор с"
 
 
@@ -625,35 +632,29 @@ def test_dashboard_draws_png(tmp_path):
     assert dashboard.draw("Saltic Coder v9", BOARD_LOG, tmp_path / "c.png") is None
 
 
-def test_telegram_keeps_one_message_with_picture(monkeypatch, tmp_path):
-    # Given прогон идёт, Then одно сообщение: текст → картинка; новая порция меняет картинку, а не шлёт новую.
+def test_telegram_sends_new_picture_after_each_portion(monkeypatch, tmp_path):
+    # Given прогон идёт, When порция закончилась, Then новая картинка без звука; ничего не правится и не удаляется.
     calls = []
 
     def fake(method, body, env=None, photo=None):
-        calls.append((method, bool(photo)))
-        return {"result": {"message_id": len(calls)}}
+        calls.append((method, body.get("caption") or body["text"], body["disable_notification"]))
+        return {"result": {}}
 
     monkeypatch.setattr(launch, "bot", fake)
     monkeypatch.setattr(launch.dashboard, "draw", lambda *a: tmp_path / "x.png")
     progress = launch.Progress("прогон", env={}, name="Saltic Coder v9")
-    two, three = "  · порция 2/3 самообучения: 20 мин\n", "  · порция 3/3 самообучения: 20 мин\n"
+    two = "  · порция 2/3 самообучения: 20 мин\n"
     step = "  шаг 1 · осталось ~5 мин · награда 0.5 · длина 9\n"
     progress("running", BOARD_LOG)
-    progress("running", BOARD_LOG)  # ничего не изменилось — молчит
+    assert calls == []
     progress("running", BOARD_LOG + two)
     progress("running", BOARD_LOG + two + step)
-    progress("running", BOARD_LOG + two + step + three)
-    assert calls == [
-        ("sendMessage", False),
-        ("sendPhoto", True),
-        ("deleteMessage", False),
-        ("editMessageCaption", False),
-        ("editMessageMedia", True),
-    ]
-    progress("complete", BOARD_LOG + two + step + three, force=True)
-    calls.clear()
-    progress.event("выложена")  # итоговую картинку событие не удаляет
-    assert calls == [("sendMessage", False)]
+    assert calls == [("sendPhoto", "🐣 Saltic Coder v9\nпорция 1 закончена, пройдено 40% обучения", True)]
+    progress("complete", BOARD_LOG + two + step, force=True)
+    progress.close(ok=True, text="решено 30 из 50")
+    assert calls[1:] == [("sendPhoto", "✅ Saltic Coder v9\nрешено 30 из 50", False)]
+    progress.close(ok=False, text="упал")
+    assert calls[2:] == [("sendMessage", "❌ Saltic Coder v9\nупал", False)]
 
 
 def test_photo_goes_as_multipart(tmp_path):
