@@ -1,0 +1,178 @@
+489|largest_times(items)|1|=сколько раз в списке встречается самое большое число|items.count(max(items))
+491|geometric_sum(first, count, ratio)||Последовательность начинается с first, каждое следующее число в ratio раз больше. Верни сумму первых count чисел.|sum(first*ratio**k for k in range(count))
+494|bits_to_number(bits)||Список состоит из нулей и единиц. Прочитай его как двоичную запись числа и верни это число.|int("".join(map(str,bits)),2) if set(bits)<={0,1} else None
+502|remainder(a, b)||=остаток от деления a на b|a%b if a>=0 and b>0 else None
+505|zeros_last(items)||Перенеси все нули в конец списка. Порядок остальных чисел сохрани. Верни список.|[x for x in items if x]+[0]*items.count(0)
+506|arrangements(n, k)||=сколькими способами можно расставить по порядку k предметов, выбранных из n разных|math.perm(n,k) if n>=k else None
+507|without_words(words, banned)||=список words без слов, которые есть в banned. Порядок сохрани|[w for w in words if w not in banned]
+508|same_order(a, b)||Возьми слова, которые есть в обоих списках. Верни yes, если в a и в b они идут в одном порядке, иначе no.|[w for w in a if w in b]==[w for w in b if w in a]
+510|small_product_count(items, limit)|0,1|=сколькими способами можно выбрать из списка одно или несколько чисел, чтобы их произведение было меньше limit. Числа на разных местах считай разными|sum(math.prod(c)<limit for k in range(1,len(items)+1) for c in itertools.combinations(items,k)) if min(items)>0 and len(items)<13 else None
+511|prime_sum(n)||Число n больше 1. Разложи его на простые множители и верни их сумму. Повторяющийся множитель прибавляй столько раз, сколько он входит.|PF(n)
+514|total(items)||=сумму всех чисел списка|sum(items)
+515|divisible_subset(items, m)|0,2|?можно выбрать из списка одно или несколько чисел, сумма которых делится на m|any(sum(c)%m==0 for k in range(1,len(items)+1) for c in itertools.combinations(items,k)) if min(items)>0 and len(items)<13 and m>0 else None
+517|largest_item(items)||=самое большое число списка|max(items)
+518|exact_root(n)||Число n — точный квадрат. Верни его квадратный корень.|math.isqrt(n) if n>=0 and math.isqrt(n)**2==n else None
+521|scalene(a, b, c)||?все три стороны разной длины|len({a,b,c})==3
+522|mountain_length(items)||Вычеркни из списка любые числа, чтобы остаток сначала строго рос, а потом строго убывал (одна из частей может отсутствовать). Верни самую большую длину остатка.|BITL(items)
+524|growing_sum(items)|0|Вычеркни из списка любые числа, чтобы остаток строго возрастал. Верни самую большую сумму остатка.|INCS(items)
+525|parallel(line1, line2)||Прямая a·x + b·y = c задана списком [a, b, c]. Верни yes, если две прямые параллельны или совпадают, иначе no.|line1[0]*line2[1]==line1[1]*line2[0] if len(line1)==len(line2)==3 and line1[1]and line2[1] else None
+527|pairs_with_sum(items, total)|0,2|=сколько в списке пар чисел с суммой total|sum(x+y==total for i,x in enumerate(items) for y in items[:i])
+529|jacobsthal_lucas(n)||Первые два числа последовательности: 2 и 1. Каждое следующее равно предыдущему плюс удвоенное число перед ним. Верни число с номером n, счёт с нуля.|(lambda s:[s.append(s[-1]+2*s[-2]) for _ in range(n)] and s[n] if n else 2)([2,1])
+531|fewest_coins(coins, total)|0,2|Есть монеты достоинством из списка coins, каждых сколько угодно. Верни самое маленькое число монет, которыми можно набрать total.|COINS(coins,total)
+532|same_letters(a, b)||?строки a и b состоят из одних и тех же букв в одинаковых количествах|sorted(a)==sorted(b)
+536|every_nth(items, step)||=список чисел на местах 0, step, 2·step и так далее, счёт с нуля|items[::step] if step>0 else None
+540|frequency_gap(items)|0|Посчитай, сколько раз встречается каждое число списка. Верни разницу между самым большим и самым маленьким из этих количеств.|(lambda v:max(v)-min(v))([items.count(x) for x in set(items)])
+541|abundant(n)||?сумма делителей числа n, не считая самого n, больше n|sum(d for d in range(1,n) if n%d==0)>n
+542|colons(text)||=строку, где каждый пробел, каждая запятая и каждая точка заменены на двоеточие|re.sub("[ ,.]",":",text)
+543|sum_length(a, b)||=сколько цифр в сумме чисел a и b|len(str(a+b)) if a+b>=0 else None
+545|flip_edge_bits(n)||Число n больше 1. Поменяй в его двоичной записи первый и последний разряд: 0 на 1, а 1 на 0. Верни получившееся число.|n^1^(1<<(n.bit_length()-1)) if n>1 else None
+548|growing_length(items)||Вычеркни из списка любые числа, чтобы остаток строго возрастал. Верни самую большую длину остатка.|INCL(items)
+549|odd_fifth_powers(n)||=сумму пятых степеней первых n нечётных чисел: 1, 3, 5 и так далее|sum((2*k-1)**5 for k in range(1,n+1))
+552|even_steps(items)||?каждое следующее число списка отличается от предыдущего на одно и то же число|len({b-a for a,b in zip(items,items[1:])})<=1 if len(items)>1 else None|r=="Linear Sequence"
+555|cubes_minus_numbers(n)||Сложи кубы чисел от 1 до n и вычти сумму чисел от 1 до n. Верни результат.|sum(k**3-k for k in range(1,n+1))
+556|odd_xor_pairs(items)|0|=сколько в списке пар, где одно число чётное, а другое нечётное|(lambda e:e*(len(items)-e))(sum(x%2==0 for x in items))
+558|digit_distance(a, b)||Верни сумму цифр числа, которое равно разнице a и b. Из большего вычитай меньшее.|sum(map(int,str(abs(a-b))))
+560|union(a, b)||=все числа из обоих списков без повторов, по возрастанию|sorted(set(a)|set(b))
+564|unequal_pairs(items)|0|=сколько в списке пар с разными числами|sum(x!=y for i,x in enumerate(items) for y in items[:i])
+565|letters_of(text)||=список букв строки по порядку|list(text)
+567|sorted_up(items)||?числа списка идут по возрастанию, одинаковые соседи разрешены|items==sorted(items)
+571|close_pairs_sum(items, k)|0,2|Собери из чисел списка пары, где разница меньше k. Каждое число можно взять только в одну пару. Верни самую большую сумму всех чисел в парах.|PAIRK(items,k)
+572|only_once(items)||=список чисел, которые встречаются ровно один раз, в том же порядке|[x for x in items if items.count(x)==1]
+575|nth_not_multiple(n, count)|0,1|=число с номером count среди чисел 1, 2, 3…, которые не делятся на n|[k for k in range(1,count*3+9) if k%n][count-1] if n>1 and count>0 else None
+576|is_part(items, part)|0,1|?числа из part стоят в списке items подряд и в том же порядке|any(items[i:i+len(part)]==part for i in range(len(items)))
+579|not_shared(a, b)||=числа, которые есть только в одном из двух списков, по возрастанию и без повторов|sorted(set(a)^set(b))
+583|catalan(n)||Первое число последовательности равно 1 (номер 0). Число с номером n равно сумме произведений: нулевое на (n−1)-е, первое на (n−2)-е и так далее до (n−1)-го на нулевое. Верни число с номером n.|math.comb(2*n,n)//(n+1)
+586|move_front(items, count)|0,2|Перенеси первые count чисел списка в конец, сохранив порядок. Верни список.|items[count:]+items[:count] if 0<=count<=len(items) else None
+589|squares_in(low, high)||=список точных квадратов от low до high включительно|[k*k for k in range(1,999) if low<=k*k<=high]
+591|swap_ends(items)||=список, где первое и последнее число поменялись местами|[items[-1]]+items[1:-1]+[items[0]] if len(items)>1 else None
+593|clean_ip(address)||Адрес состоит из чисел через точку, у чисел могут быть лишние нули впереди: 216.08.094.196. Верни адрес без лишних нулей: 216.8.94.196.|".".join(str(int(p)) for p in address.split(".")) if re.fullmatch(r"\d+(\.\d+)*",address) else None
+594|even_minus_odd(items)||=разность первого чётного и первого нечётного числа списка. Оба в списке есть|next(x for x in items if x%2==0)-next(x for x in items if x%2)
+597|kth_of_two(a, b, k)|0,1,4|Два списка отсортированы по возрастанию. Объедини их в один отсортированный и верни число с номером k, счёт с единицы.|sorted(a+b)[k-1] if 1<=k<=len(a+b) and a==sorted(a) and b==sorted(b) else None
+598|is_armstrong(n)||?число n из трёх цифр равно сумме кубов своих цифр|sum(int(c)**3 for c in str(n))==n if 100<=n<=999 else None
+603|ludic(n)||Выпиши числа от 1 до n. Оставь 1. Возьми следующее оставшееся число k и вычеркни из ряда каждое k-е, начиная счёт с него самого, но само k сохрани в ответе. Повторяй со следующими. Верни список сохранённых чисел.|LUDIC(n)
+604|reverse_words(text)||=строку, где слова идут в обратном порядке. Слова разделены одним пробелом|" ".join(text.split(" ")[::-1])
+608|bell(n)||=сколькими способами можно разложить n разных предметов по одинаковым коробкам, если пустых коробок быть не должно, а число коробок любое|BELL(n)
+610|without_place(items, k)||=список без числа, которое стоит на месте k, счёт мест с единицы|items[:k-1]+items[k:] if 1<=k<=len(items) else None
+616|remainder_pairs(a, b)||Два списка одной длины, все числа больше нуля. Верни список: остаток от деления числа из a на число с того же места в b.|[x%y for x,y in zip(a,b)] if len(a)==len(b) and min(b)>0 and min(a)>=0 else None
+619|digits_last(text)||Перенеси все цифры строки в конец, сохранив их порядок. Остальные знаки тоже сохраняют порядок. Верни строку.|"".join(c for c in text if not c.isdigit())+"".join(c for c in text if c.isdigit())
+620|divisible_group(items)|0|Выбери из списка как можно больше чисел, чтобы в любой паре одно делилось на другое. Верни, сколько чисел получилось.|DIVG(items)
+621|raise_numbers(words, k)||Список строк. К строкам, которые состоят только из цифр, прибавь k, остальные оставь. Верни список строк.|[str(int(w)+k) if w.isdigit() else w for w in words]
+623|power_all(items, n)||=список, где каждое число возведено в степень n|[x**n for x in items]
+624|to_upper(text)||=строку, где все латинские буквы заглавные|text.upper()
+627|first_gap(items)|0|Список отсортирован по возрастанию, числа не меньше нуля и не повторяются. Верни самое маленькое число из ряда 0, 1, 2…, которого в нём нет.|next(k for k in range(99) if k not in items) if items==sorted(set(items)) and items[0]>=0 else None
+628|encode_spaces(text)||=строку, где каждый пробел заменён на %20|text.replace(" ","%20")
+631|swap_spaces(text)||Замени в строке каждый пробел на подчёркивание, а каждое подчёркивание на пробел. Верни строку.|text.translate({32:95,95:32})
+633|xor_pair_sum(items)|0|Для каждой пары чисел списка посчитай исключающее ИЛИ (xor): в каждом двоичном разряде 1, если биты разные. Верни сумму по всем парам.|sum(x^y for i,x in enumerate(items) for y in items[:i])
+634|even_fourth_powers(n)||=сумму четвёртых степеней первых n чётных чисел: 2, 4, 6 и так далее|sum((2*k)**4 for k in range(1,n+1))
+639|capital_names_length(names)||Возьми из списка имена, которые начинаются с заглавной буквы. Верни сумму их длин.|sum(len(w) for w in names if w[0].isupper())
+641|nonagonal(n)||=число n · (7n − 5) / 2|n*(7*n-5)//2
+646|cubes_inside(n, k)||=сколькими способами кубик со стороной k можно поставить внутрь куба со стороной n по целым клеткам|(n-k+1)**3 if 0<k<=n else None
+648|swap_neighbours(items)||Длина списка чётная. Поменяй местами числа в каждой паре соседей: первое со вторым, третье с четвёртым и так далее. Верни список.|[x for a,b in zip(items[::2],items[1::2]) for x in(b,a)] if len(items)%2==0 else None
+650|same_numbers(a, b)|0,1|?в списках a и b одни и те же числа в одинаковых количествах, порядок не важен|sorted(a)==sorted(b)
+651|contains_all(items, part)||?каждое число из part есть в списке items|set(part)<=set(items)
+654|rectangle_perimeter(length, width)||=периметр прямоугольника|2*(length+width)
+655|fifth_power_sum(n)||=сумму пятых степеней чисел от 1 до n|sum(k**5 for k in range(1,n+1))
+656|closest_pairing(a, b)|0,1|Два списка одной длины. Разбей числа на пары: одно из a, другое из b. Верни самую маленькую сумму разностей в парах, из большего вычитай меньшее.|sum(abs(x-y) for x,y in zip(sorted(a),sorted(b))) if len(a)==len(b) else None
+659|repeated(items)||=список чисел, которые встречаются больше одного раза, каждое по одному разу, в порядке первого появления|[x for x in dict.fromkeys(items) if items.count(x)>1]
+661|no_three_in_row(items)|0|Выбери из списка числа так, чтобы никакие три не стояли подряд. Верни самую большую сумму. Все числа больше нуля.|NO3(items) if min(items)>0 else None
+663|largest_with_remainder(limit, divisor, rest)|2,0,1|=самое большое число не больше limit, которое при делении на divisor даёт остаток rest|max([k for k in range(limit+1) if k%divisor==rest],default=None) if 0<=rest<divisor else None
+668|squeeze(text, letter)||Если буква letter стоит в строке несколько раз подряд, оставь от каждой такой цепочки одну. Верни строку.|re.sub(re.escape(letter)+"+",lambda m:letter,text)
+671|fill_right_zero(n)||Найди в двоичной записи числа n самый правый ноль и замени его единицей. Если нулей нет, допиши единицу слева: 7 станет 15. Верни число.|n|(n+1)
+674|unique_words(text)||=строку без повторных слов: каждое слово оставь один раз, на первом месте. Слова разделены пробелом|" ".join(dict.fromkeys(text.split(" ")))
+675|sum_or_twenty(a, b, low, high)||Сложи a и b. Если сумма не меньше low и меньше high, верни 20, иначе верни саму сумму.|20 if low<=a+b<high else a+b
+682|multiply_pairs(a, b)||Два списка одной длины. Верни список произведений чисел с одинаковых мест.|[x*y for x,y in zip(a,b)] if len(a)==len(b) else None
+685|prime_total(n)||=сумму всех простых чисел от 2 до n включительно|sum(p for p in range(2,n+1) if all(p%d for d in range(2,int(p**.5)+1)))
+689|fewest_jumps(items)|0|Каждое число списка — самая большая длина прыжка вперёд с этого места. Начни с первого места. Верни, за сколько прыжков самое меньшее можно попасть на последнее.|JUMPS(items)
+690|neighbour_products(items)||=список произведений соседних чисел: первое на второе, второе на третье и так далее|[a*b for a,b in zip(items,items[1:])] if len(items)>1 else None
+693|single_spaces(text)||Если в строке несколько пробелов подряд, оставь от них один. Верни строку.|re.sub(" +"," ",text)
+695|all_bigger(a, b)||Два списка одной длины. Верни yes, если каждое число из b больше числа на том же месте в a, иначе no.|all(y>x for x,y in zip(a,b)) if len(a)==len(b) else None
+697|even_count(items)||=сколько в списке чётных чисел|sum(x%2==0 for x in items)
+702|fewest_removals(items, k)|0,2|Удали из списка как можно меньше чисел, чтобы разница между самым большим и самым маленьким из оставшихся была не больше k. Верни, сколько чисел удалено.|len(items)-max(sum(x<=y<=x+k for y in items) for x in items)
+710|first_and_last(items)||=список из двух чисел: первое и последнее число списка|[items[0],items[-1]]
+711|equal_digit_products(n)||Перемножь цифры числа n на нечётных местах и отдельно цифры на чётных местах, счёт слева. Верни yes, если произведения равны, иначе no. Число n не меньше 10.|math.prod(map(int,str(n)[::2]))==math.prod(map(int,str(n)[1::2])) if n>9 else None
+715|read_numbers(text)||В строке целые числа через запятую с пробелом. Верни список этих чисел.|[int(p) for p in text.split(", ")] if re.fullmatch(r"-?\d+(, -?\d+)*",text) else None
+723|same_places(a, b)||=на скольких местах в списках a и b стоят одинаковые числа. Сравнивай до конца самого короткого|sum(x==y for x,y in zip(a,b))
+724|power_digit_sum(base, power)||Возведи base в степень power и верни сумму цифр результата.|sum(map(int,str(base**power))) if base**power<2**62 else None
+728|add_pairs(a, b)||Два списка одной длины. Верни список сумм чисел с одинаковых мест.|[x+y for x,y in zip(a,b)] if len(a)==len(b) else None
+734|subarray_products(items)|0|Для каждого куска списка из одного или нескольких чисел подряд посчитай произведение. Верни сумму всех этих произведений.|sum(math.prod(items[i:j]) for i in range(len(items)) for j in range(i+1,len(items)+1))
+735|flip_middle_bits(n)||Поменяй в двоичной записи числа n все разряды, кроме первого и последнего: 0 на 1, а 1 на 0. Верни получившееся число.|n^((1<<(n.bit_length()-1))-2) if n.bit_length()>2 else None
+736|insert_place(items, x)||Список отсортирован по возрастанию. Верни место, куда вставить x, чтобы порядок сохранился. Если x в списке уже есть, верни место перед первым таким числом. Счёт с нуля.|sum(y<x for y in items) if items==sorted(items) else None
+737|starts_with_vowel(word)||?слово начинается с гласной a, e, i, o или u, регистр не важен|word[0].lower() in "aeiou"|r=="Valid"
+745|digit_divisible(low, high)||=список чисел от low до high включительно, которые делятся на каждую свою цифру. Числа с нулём не подходят|[k for k in range(low,high+1) if "0" not in str(k) and all(k%int(c)==0 for c in str(k))]
+751|is_min_heap(items)|0|Список описывает дерево: у числа на месте i дети стоят на местах 2i + 1 и 2i + 2, счёт с нуля. Верни yes, если каждое число не больше своих детей, иначе no.|all(items[(i-1)//2]<=items[i] for i in range(1,len(items)))
+754|same_in_lists(a, b, c)||=список чисел, которые стоят на одном и том же месте во всех трёх списках|[x for x,y,z in zip(a,b,c) if x==y==z]
+764|digit_count(text)||=сколько в строке цифр|sum(c.isdigit() for c in text)
+765|polite(n)|0|Вежливое число можно записать суммой двух или больше целых чисел подряд, каждое больше нуля: 3 = 1 + 2, 5 = 2 + 3. Верни вежливое число с номером n, если 1 тоже считать вежливым и поставить первым.|[k for k in range(1,n*3+9) if k==1 or k&(k-1)][n-1] if n>0 else None
+770|odd_fourth_powers(n)||=сумму четвёртых степеней первых n нечётных чисел: 1, 3, 5 и так далее|sum((2*k-1)**4 for k in range(1,n+1))
+772|drop_length(text, size)||=строку без слов, в которых ровно size букв. Слова разделены одним пробелом|" ".join(w for w in text.split(" ") if len(w)!=size)
+775|odd_on_odd(items)||?на всех нечётных местах списка (1, 3, 5…, счёт с нуля) стоят нечётные числа|all(x%2 for x in items[1::2])
+776|near_vowels(text)||Строка из строчной латиницы. Верни, у скольких букв слева или справа стоит гласная a, e, i, o или u.|sum((i>0 and text[i-1] in "aeiou") or (i+1<len(text) and text[i+1] in "aeiou") for i in range(len(text))) if text.islower() and len(text)>1 else None
+781|even_divisor_count(n)||?у числа n чётное количество делителей, считая 1 и само n|math.isqrt(n)**2!=n|r=="Even"
+782|odd_pieces_sum(items)||Возьми все куски списка из нечётного количества чисел подряд: по одному, по три, по пять и так далее. Верни сумму всех чисел во всех этих кусках.|sum(sum(items[i:j]) for i in range(len(items)) for j in range(i+1,len(items)+1,2))
+784|even_times_odd(items)||=произведение первого чётного и первого нечётного числа списка. Оба в списке есть|next(x for x in items if x%2==0)*next(x for x in items if x%2)
+788|with_word(words, extra)||=список words, в конец которого добавлено слово extra|words+[extra]
+789|polygon_perimeter(sides, length)||=периметр правильного многоугольника, у которого sides сторон длиной length|sides*length
+790|even_on_places(items)||?на всех чётных местах списка (0, 2, 4…, счёт с нуля) стоят чётные числа|all(x%2==0 for x in items[::2])
+797|odd_sum_between(low, high)||=сумму всех нечётных чисел от low до high включительно|sum(x for x in range(low,high+1) if x%2)
+803|perfect_square(n)||?число n — точный квадрат целого числа|math.isqrt(n)**2==n if n>=0 else None
+804|even_product(items)|0|?произведение всех чисел списка чётное|any(x%2==0 for x in items)
+807|first_odd(items)||=первое нечётное число списка. Если нечётных нет, верни -1|next((x for x in items if x%2),-1)
+814|rhombus_area(a, b)||=площадь ромба с диагоналями a и b: половину их произведения, деление нацело|a*b//2
+815|sort_three(items)|0|В списке только числа 0, 1 и 2. Верни его отсортированным по возрастанию.|sorted(items) if set(items)<={0,1,2} else None
+817|divisible_by_any(items, m, n)||=список чисел, которые делятся на m или на n, в том же порядке|[x for x in items if x%m==0 or x%n==0]
+818|lower_count(text)||=сколько в строке строчных латинских букв|sum(c.islower() for c in text)
+822|good_password(text)||Пароль хороший, если в нём от 6 до 12 знаков, есть строчная буква, заглавная буква, цифра и хотя бы один знак из $, # и @. Верни yes, если пароль хороший, иначе no.|6<=len(text)<=12 and any(c.islower() for c in text) and any(c.isupper() for c in text) and any(c.isdigit() for c in text) and any(c in "$#@" for c in text) and " " not in text
+823|starts_so(text, start)||?строка text начинается со строки start|text.startswith(start)|"doesnt" not in r
+825|picked(items, places)||=список чисел, которые стоят в items на местах из списка places, счёт с нуля|[items[i] for i in places] if all(0<=i<len(items) for i in places) else None
+826|triangle_kind(a, b, c)||Сравни квадрат самой длинной стороны с суммой квадратов двух других. Верни «прямоугольный», если они равны, «тупоугольный», если квадрат больше суммы, и «остроугольный», если меньше.|(lambda s:"прямоугольный" if s[2]**2==s[0]**2+s[1]**2 else "тупоугольный" if s[2]**2>s[0]**2+s[1]**2 else "остроугольный")(sorted((a,b,c)))|"прямоугольный" if r.startswith("Right") else "тупоугольный" if r.startswith("Obtuse") else "остроугольный"
+828|sign_counts(text)||Верни список из трёх чисел: сколько в строке латинских букв, цифр и остальных знаков.|[sum(c.isalpha() for c in text),sum(c.isdigit() for c in text),sum(not c.isalnum() for c in text)]
+831|equal_pairs(items)|0|=сколько в списке пар одинаковых чисел|sum(x==y for i,x in enumerate(items) for y in items[:i])
+837|odd_cube_sum(n)||=сумму кубов первых n нечётных чисел: 1, 27, 125 и так далее|sum((2*k-1)**3 for k in range(1,n+1))
+838|binary_swaps(a, b)||Две строки одной длины из нулей и единиц. За одно действие можно поменять местами любые два знака в строке a. Верни, за сколько действий самое меньшее a станет равна b. Если это невозможно, верни -1.|(lambda d:d//2 if a.count("1")==b.count("1") else -1)(sum(x!=y for x,y in zip(a,b))) if len(a)==len(b) else None|-1 if r=="Not Possible" else r
+844|odds_then_evens(n, k)||Выпиши числа от 1 до n: сначала все нечётные по возрастанию, потом все чётные по возрастанию. Верни число с номером k, счёт с единицы.|(list(range(1,n+1,2))+list(range(2,n+1,2)))[k-1] if 1<=k<=n else None
+846|platforms(arrivals, departures)|0,1|У каждого поезда время прихода и время ухода стоят на одинаковых местах двух списков. Поезд занимает платформу и в минуту прихода, и в минуту ухода. Верни, сколько платформ нужно самое меньшее.|max(sum(a<=t<=d for a,d in zip(arrivals,departures)) for t in arrivals) if len(arrivals)==len(departures) and all(a<d for a,d in zip(arrivals,departures)) else None
+848|trapezoid_area(a, b, height)||=площадь трапеции: сумму оснований a и b умножь на высоту height и раздели на 2 нацело|(a+b)*height//2
+849|prime_divisor_sum(n)||=сумму разных простых делителей числа n. Каждый бери один раз|sum(p for p in range(2,n+1) if n%p==0 and all(p%q for q in range(2,int(p**.5)+1)))
+850|angles_fit(a, b, c)||?углы a, b и c в градусах могут быть углами треугольника: все больше нуля и в сумме 180|a+b+c==180 and min(a,b,c)>0
+852|without_negatives(items)||=список без отрицательных чисел, порядок сохрани|[x for x in items if x>=0]
+853|odd_divisor_sum(n)||=сумму нечётных делителей числа n|sum(d for d in range(1,n+1,2) if n%d==0)
+856|sorting_steps(items)|0|В списке только нули и единицы. За шаг можно поменять местами двух соседей. Верни, за сколько шагов самое меньшее можно отсортировать список по возрастанию.|sum(items[i]>items[j] for i in range(len(items)) for j in range(i+1,len(items))) if set(items)<={0,1} else None
+860|ends_alnum(text)||?последний знак строки — латинская буква или цифра|text[-1].isalnum()|r=="Accept"
+861|same_letter_words(words, sample)||=список слов, составленных из тех же букв, что и sample, в тех же количествах. Порядок сохрани|[w for w in words if sorted(w)==sorted(sample)]
+863|longest_consecutive(items)|0|Выбери из списка числа, которые можно поставить в ряд подряд: например, 3, 4, 5. Порядок в списке не важен. Верни длину самого длинного такого ряда.|(lambda s:max(next(k for k in range(1,99) if x+k not in s) for x in s))(set(items))
+864|mirror_words(words)||=список слов, которые читаются одинаково в обе стороны. Порядок сохрани|[w for w in words if w==w[::-1]]
+865|scale(items, n)||=список, где каждое число умножено на n|[x*n for x in items]
+867|make_even(items)|0|=самое маленькое число больше нуля, которое надо прибавить к сумме списка, чтобы она стала чётной|1 if sum(items)%2 else 2
+868|last_word_length(text)||=длину последнего слова строки. Слова разделены пробелом|len(text.split(" ")[-1]) if text[-1]!=" " else None
+870|positive_sum(items)||=сумму положительных чисел списка|sum(x for x in items if x>0)
+874|is_repeat(text, part)||?строка text получается, если написать part один или несколько раз подряд|len(text)%len(part)==0 and part*(len(text)//len(part))==text
+877|sort_letters(text)||Строка из строчной латиницы. Верни её буквы в алфавитном порядке одной строкой.|"".join(sorted(text)) if text.isalpha() and text.islower() else None
+878|only_from(items, allowed)||?все числа списка items есть в списке allowed|set(items)<=set(allowed)
+881|even_plus_odd(items)||=сумму первого чётного и первого нечётного числа списка. Оба в списке есть|next(x for x in items if x%2==0)+next(x for x in items if x%2)
+885|isomorphic(a, b)||Верни yes, если можно заменить буквы строки a так, чтобы получилась строка b: одинаковые буквы меняются на одинаковые, а разные — на разные. Иначе верни no.|len(a)==len(b) and len(set(zip(a,b)))==len(set(a))==len(set(b))
+890|extra_place(longer, shorter)|0,1|Оба списка отсортированы. В longer те же числа, что в shorter, и ещё одно лишнее. Верни место лишнего числа в longer, счёт с нуля.|next((i for i in range(len(longer)) if longer[:i]+longer[i+1:]==shorter),None) if len(set(longer))==len(longer) else None
+895|no_neighbours(items)||Выбери из списка числа так, чтобы никакие два не стояли рядом. Верни самую большую сумму. Все числа не меньше нуля.|NO2(items) if min(items)>=0 else None
+897|has_word(text, word)||?слово word есть среди слов строки text. Слова разделены пробелом|word in text.split(" ")
+898|runs_of(items, size)||Найди в списке цепочки одинаковых чисел подряд длиной ровно size. Верни список: по одному числу от каждой цепочки, по порядку.|[k for k,g in itertools.groupby(items) if len(list(g))==size]
+901|common_multiple(n)||=самое маленькое число, которое делится на все числа от 1 до n|math.lcm(*range(1,n+1)) if n>0 else None
+905|choose_squares(n)||Для каждого k от 0 до n посчитай, сколькими способами можно выбрать k предметов из n. Возведи каждое количество в квадрат и верни сумму.|math.comb(2*n,n)
+908|fixed_place(items)|0|Список отсортирован по возрастанию, числа не повторяются. Верни число, которое равно номеру своего места, счёт с нуля. Если такого нет, верни -1. Больше одного такого числа в списке нет.|(lambda f:(f or [-1])[0] if len(f)<2 else None)([x for i,x in enumerate(items) if x==i]) if items==sorted(set(items)) else None
+913|ends_with_digit(text)||?последний знак строки — цифра|text[-1].isdigit()
+914|two_alternate(text)||?строка состоит из двух разных букв, которые строго чередуются: abab|len(set(text))==2 and all(a!=b for a,b in zip(text,text[1:]))
+918|change_ways(coins, total)|0,2|Есть монеты достоинством из списка coins, каждых сколько угодно. Верни, сколькими способами можно набрать сумму total. Порядок монет не важен.|WAYS(coins,total)
+919|product_all(items)||=произведение всех чисел списка|math.prod(items)
+923|shortest_common(a, b)|0,1|Найди самую короткую строку, из которой вычёркиванием букв можно получить и a, и b. Верни её длину.|len(a)+len(b)-LCS(a,b)
+926|fixed_seats(n, k)||За столом n человек и n именных мест. Верни, сколькими способами их можно рассадить, чтобы ровно k человек сели на свои места.|REN(n,k) if 0<=k<=n<9 else None
+931|cube_sum(n)||=сумму кубов чисел от 1 до n|sum(k**3 for k in range(1,n+1))
+932|distinct_words(words)||=список слов без повторов, в порядке первого появления|list(dict.fromkeys(words))
+934|grid_paths(rows, cols)||Король идёт из угла клетчатого поля в противоположный: ему надо сместиться на rows клеток вверх и на cols клеток вправо. Ход — на клетку вверх, вправо или по диагонали вверх-вправо. Верни число разных путей.|DEL(rows,cols)
+943|merge_all(a, b)||Два списка отсортированы по возрастанию. Верни один отсортированный список из всех их чисел, повторы сохрани.|sorted(a+b) if a==sorted(a) and b==sorted(b) else None
+944|number_place(text)||В строке есть одно число. Верни место, с которого оно начинается, счёт с нуля.|re.search(r"\d",text).start() if re.search(r"\d",text) else None
+947|shortest_length(words)||=длину самого короткого слова из списка|min(map(len,words))
+953|most_repeated(items)|0|=сколько раз в списке встречается самое частое число|max(items.count(x) for x in items)
+957|lowest_bit_place(n)||=номер самой правой единицы в двоичной записи числа n, счёт справа с единицы|(n&-n).bit_length() if n>0 else None
+960|domino_strips(n)||Полосу 2 × (n − 1) клеток надо целиком закрыть костями домино 2 × 1, их можно класть вдоль и поперёк. Верни, сколькими способами это можно сделать.|FIBT(n)
+961|from_roman(text)||=обычное число, записанное римскими цифрами I, V, X, L, C, D, M. Если меньшая цифра стоит перед большей, она вычитается|ROM(text)
+964|even_length(word)||?в слове чётное число букв|len(word)%2==0
+967|all_vowels(text)||?в строке есть все пять гласных a, e, i, o, u, регистр не важен|set("aeiou")<=set(text.lower())|r=="accepted"
+971|most_pieces(n, a, b, c)||Отрезок длиной n надо целиком разрезать на куски длиной a, b или c. Верни, сколько кусков может получиться самое большее. Если разрезать нельзя, верни -1.|(lambda v:max(v) if v else None)([i+j+(n-a*i-b*j)//c for i in range(n//a+1) for j in range((n-a*i)//b+1) if (n-a*i-b*j)%c==0]) if min(a,b,c)>0 else None
