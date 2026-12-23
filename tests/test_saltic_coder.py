@@ -373,7 +373,7 @@ def test_card_row_added_once_then_replaced():
     once = card.upsert(CARD_TEXT, card.row("0.4-r64-sft", "авто", SUMMARY))
     twice = card.upsert(once, card.row("0.4-r64-sft", "авто 2", SUMMARY))
     got = card.rows(twice)
-    assert got[-1] == "| v0.4-r64-sft | авто 2 | 11 / 14 | 68 % | 89 % |"
+    assert got[0] == "| v0.4-r64-sft | авто 2 | 11 / 14 | 68 % | 89 % |"
     assert len(got) == 3 and twice.endswith("## Графики\n")
 
 
@@ -382,7 +382,9 @@ def test_card_from_repo_keeps_rows_written_by_runs():
     from saltic_coder import card  # noqa: PLC0415
 
     hub = card.upsert(CARD_TEXT, card.row("0.4", "авто", SUMMARY))
-    assert card.rows(card.keep(CARD_TEXT, hub))[-1].startswith("| v0.4 |")
+    hub = card.upsert(hub, card.row("0.5", "авто", SUMMARY))
+    got = card.rows(card.keep(CARD_TEXT, hub))  # свежие версии сверху
+    assert got[0].startswith("| v0.5 |") and got[1].startswith("| v0.4 |")
     assert card.keep(CARD_TEXT, CARD_TEXT) == CARD_TEXT
 
 

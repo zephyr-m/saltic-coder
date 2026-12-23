@@ -37,7 +37,7 @@ def rows(text):
 
 
 def upsert(text, row):
-    """Строка версии в таблицу «Версии»: та же версия — заменить, новой — дописать в конец."""
+    """Строка версии в таблицу «Версии»: та же версия — заменить, новая — наверх (свежие сверху)."""
     lines = text.splitlines()
     span = _table(lines)
     if span is None:
@@ -48,14 +48,14 @@ def upsert(text, row):
             lines[i] = row
             break
     else:
-        lines.insert(end, row)
+        lines.insert(start, row)
     return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
 
 
 def keep(card, hub):
     """Карточка из репозитория + строки с Hugging Face, которых в ней нет (их писали прогоны)."""
     known = {_version(r) for r in rows(card)}
-    for r in rows(hub):
+    for r in reversed(rows(hub)):  # каждая встаёт наверх — с конца, чтобы порядок остался
         if _version(r) not in known:
             card = upsert(card, r)
     return card
