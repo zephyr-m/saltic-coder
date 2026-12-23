@@ -29,29 +29,14 @@ STEPS = ("загрузка модели", "бенч до обучения", "а�
 LAST = "выкладка на Hugging Face"
 
 
-RUSSIAN = re.compile("[а-яё]", re.IGNORECASE)
-
-
-def ours(log):
-    """Строки, которые пишет само обучение: все они по-русски. Предупреждения и ошибки библиотек Kaggle —
-    английские, их не берём. Живой лог — текст, итоговый — JSON со строками в data."""
+def plain(log):
+    """Лог текстом: живой — уже текст, итоговый Kaggle отдаёт как JSON со строками в data."""
     if log.lstrip().startswith("[{"):
         try:
-            log = "".join(r["data"] for r in json.loads(log))
+            return "".join(r["data"] for r in json.loads(log))
         except (ValueError, KeyError, TypeError):
-            return []
-    return [line.rstrip()[:400] for line in log.splitlines() if RUSSIAN.search(line)]
-
-
-def packs(lines, size=3800):
-    """Строки → сообщения не длиннее size знаков (предел Телеграма — 4096)."""
-    out = []
-    for line in lines:
-        if out and len(out[-1]) + len(line) < size:
-            out[-1] += "\n" + line
-        else:
-            out.append(line)
-    return out
+            return log
+    return log
 
 
 def bar(share):
@@ -146,7 +131,7 @@ def position(log):
 
 
 def head(log):
-    """Одна строка «где мы» — над каждой пачкой лога."""
+    """Одна строка «где мы» — под картинкой в Телеграме."""
     n, share, detail = position(log)
     if not n:
         return "📍 подготовка" + (f": {detail}" if detail else "")
@@ -154,8 +139,16 @@ def head(log):
     return f"📍 этап {n}/{len(STEPS)}: {STEPS[n - 1]}{done}" + (f" · {detail}" if detail else "")
 
 
+def caption(name, status, log):
+    """Подпись под картинкой: какая модель и где она сейчас на всём пути."""
+    n, share, _ = position(log)
+    if not n and "queued" in status:
+        return f"🐣 {name}\n⏳ ждёт очереди на Kaggle"
+    return f"🐣 {name}\n{head(log)}" + ("" if share is None else f"\n{bar(share)}")
+
+
 def render(title, status, log, now=None):
-    """Живое сообщение: весь путь прогона списком и место, где он сейчас."""
+    """Сводка для задачи GitHub: весь путь прогона списком и место, где он сейчас."""
     n, share, detail = position(log)
     lines = [f"🐣 {title}"]
     if not n:

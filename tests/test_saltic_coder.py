@@ -13,7 +13,7 @@ from unittest import mock
 
 import pytest
 
-from saltic_coder import bench, brief, card, collect, launch, practice, tell
+from saltic_coder import bench, brief, card, collect, dashboard, launch, practice, tell
 
 FILE = """-- wallet — кошелёк: копит сумму.
 
@@ -586,47 +586,79 @@ def test_pool_tells_when_a_task_is_learned():
     assert "научилась с повторов 1, за эту порцию 0" in pool.report()
 
 
-def test_resumed_watcher_does_not_repeat_the_log(monkeypatch):
-    # Given слежку перехватил новый job, When первый опрос, Then в Телеграм идёт хвост, а не весь лог.
-    told = []
-    monkeypatch.setattr(launch, "telegram", lambda text, *a, **k: told.append(text))
-    progress = launch.Progress("прогон", env={}, resume=True)
-    progress.pour("".join(f"  шаг {i} · награда 1\n" for i in range(500)), flush=True)
-    assert len(told) == 1 and "шаг 460 " in told[0] and "шаг 459 " not in told[0]
+BOARD_LOG = (
+    "ЭТАП 5/6 · самообучение с компилятором  (с начала 1.0 мин)\n"
+    "  · время: 60 мин; бенч сюда не входит\n"
+    "  · порция 1/3 самообучения: 20 мин\n"
+    "  ⚖ судья · партия 1 · задачи a, b · решено 8/8 · собралось 8/8\n"
+    "  шаг 1 · осталось ~10 мин · награда 1 · разброс 0 · длина 100\n"
+    "  ⚖ судья · партия 2 · задачи a, b · решено 4/8 · собралось 8/8\n"
+    "  шаг 2 · осталось ~1 мин · награда 0.6 · разброс 0.4 · длина 200\n"
+    "  · повтор старого: 15 шагов\n"
+    "  шаг 5/15 (33%) · осталось ~3 мин · loss 0.2 · сила шага 1\n"
+)
 
 
-def test_log_goes_to_telegram_in_packs(monkeypatch):
-    # Given лог с чужими ошибками, When опросы, Then наши строки уходят пачкой, один раз, без ошибок.
-    told = []
-    monkeypatch.setattr(launch, "telegram", lambda text, *a, **k: told.append(text))
-    progress = launch.Progress("прогон", env={})
-    log = "  шаг 1 · награда 1\nTraceback: boom\nWarning: x\n  ⚖ судья · партия 1\n"
-    progress.pour(log)
-    assert told == []  # рано: ни размера, ни времени
-    progress.pour(log, flush=True)
-    progress.pour(log, flush=True)
-    assert told == ["📍 подготовка\n  шаг 1 · награда 1\n  ⚖ судья · партия 1"]
-    progress.pour("  шаг 1 · награда 1\n", flush=True)  # поток начался заново
-    progress.pour(json.dumps([{"data": log}, {"data": "  шаг 2 · награда 1\n"}]), flush=True)
-    assert told[1:] == ["📍 подготовка\n  шаг 2 · награда 1"]
-    assert [len(p) for p in brief.packs(["а" * 300] * 30)] == [3611, 3611, 1805]
+def test_dashboard_counts_finished_portions():
+    # Given порция и повтор после неё, When началась следующая, Then она на картинке; идущая — ещё нет.
+    assert dashboard.portions(BOARD_LOG) == {}
+    log = (
+        BOARD_LOG + "  · порция 2/3 самообучения: 20 мин\n  шаг 1 · осталось ~9 мин · награда 0.5 · длина 9\n"
+    )
+    want = {"reward": [1.0, 0.6], "empty": [100, 0], "length": [100.0, 200.0], "replay": [0.2]}
+    assert dashboard.portions(log) == {1: want}
+    new = log.replace(
+        "порция 2/3 самообучения: 20 мин", "этап 5/6: 30% · порция 2: 0% · начинаю порцию на 20 мин"
+    )
+    assert dashboard.portions(new) == {1: want}
+    log += "ЭТАП 6/6 · бенч после и сохранение  (с начала 60 мин)\n"
+    assert list(dashboard.portions(log)) == [1, 2]
+    assert dashboard.exam(log) is None
+    assert dashboard.exam(log + "✓ gcd  pass 3/4\n" * 30 + "✗ hi  pass 0/4\n" * 20) == 30
 
 
-def test_progress_edits_one_telegram_message(monkeypatch):
-    # Given бот задан, When два опроса, Then первое сообщение без звука, второе — правка его же.
-    sent = []
-    fake_bot(monkeypatch, sent)
-    progress = launch.Progress("прогон", env={"TELEGRAM_BOT_TOKEN": "T", "TELEGRAM_CHAT_ID": "42"})
-    progress("running", GRPO_LOG)
-    progress("running", GRPO_LOG)
-    # первым — событие «этап», за ним живое сообщение и его правка
-    assert [r.full_url.rsplit("/", 1)[1] for r in sent] == ["sendMessage", "sendMessage", "editMessageText"]
-    assert "этап 5/6" in json.loads(sent[0].data)["text"]
-    assert all(json.loads(r.data).get("disable_notification", True) for r in sent)
-    assert json.loads(sent[2].data)["message_id"] == 7
-    progress.event("☁️ ушло")  # событие: живое сообщение убираем, следующее встанет под ним
-    assert [r.full_url.rsplit("/", 1)[1] for r in sent[3:]] == ["sendMessage", "deleteMessage"]
-    assert progress.message is None
+def test_dashboard_draws_png(tmp_path):
+    pytest.importorskip("matplotlib")
+    log = BOARD_LOG + "  · порция 2/3 самообучения: 20 мин\n"
+    png = dashboard.draw("Saltic Coder v9", log, tmp_path / "b.png")
+    assert png.read_bytes().startswith(b"\x89PNG")
+    assert dashboard.draw("Saltic Coder v9", BOARD_LOG, tmp_path / "c.png") is None
+
+
+def test_telegram_keeps_one_message_with_picture(monkeypatch, tmp_path):
+    # Given прогон идёт, Then одно сообщение: текст → картинка; новая порция меняет картинку, а не шлёт новую.
+    calls = []
+
+    def fake(method, body, env=None, photo=None):
+        calls.append((method, bool(photo)))
+        return {"result": {"message_id": len(calls)}}
+
+    monkeypatch.setattr(launch, "bot", fake)
+    monkeypatch.setattr(launch.dashboard, "draw", lambda *a: tmp_path / "x.png")
+    progress = launch.Progress("прогон", env={}, name="Saltic Coder v9")
+    two, three = "  · порция 2/3 самообучения: 20 мин\n", "  · порция 3/3 самообучения: 20 мин\n"
+    step = "  шаг 1 · осталось ~5 мин · награда 0.5 · длина 9\n"
+    progress("running", BOARD_LOG)
+    progress("running", BOARD_LOG)  # ничего не изменилось — молчит
+    progress("running", BOARD_LOG + two)
+    progress("running", BOARD_LOG + two + step)
+    progress("running", BOARD_LOG + two + step + three)
+    assert calls == [
+        ("sendMessage", False),
+        ("sendPhoto", True),
+        ("deleteMessage", False),
+        ("editMessageCaption", False),
+        ("editMessageMedia", True),
+    ]
+
+
+def test_photo_goes_as_multipart(tmp_path):
+    png = tmp_path / "x.png"
+    png.write_bytes(b"\x89PNG")
+    data, kind = launch.multipart({"chat_id": "1", "media": {"type": "photo"}}, png)
+    edge = kind.split("boundary=")[1].encode()
+    assert data.count(b"--" + edge) == 4 and data.endswith(b"--" + edge + b"--\r\n")
+    assert b'name="media"\r\n\r\n{"type": "photo"}' in data and b"\x89PNG\r\n" in data
 
 
 def test_tell_describes_push_and_red_ci():

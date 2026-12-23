@@ -23,12 +23,14 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
-from saltic_coder import brief, card, charts
+from saltic_coder import brief, card, charts, dashboard
 from saltic_coder import kaggle as kaggle_run
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +39,6 @@ BASE_TAG = "gemma4-e2b"  # база в имени файла: адаптер п�
 PUSHED = re.compile(r"[Kk]ernel version (\d+)")  # «Kernel version 5 successfully pushed»
 
 SLUG = "saltic-coder"
-PACK = 300  # с между пачками лога Kaggle в Телеграм; набралось на целое сообщение — раньше
 EVERY = 600  # с между обновлениями хода прогона на GitHub
 TAIL = 40  # строк лога Kaggle в обновлении
 DATASET = f"{kaggle_run.USER}/{SLUG}-lora"  # адаптер для доучивания (ZEP-152)
@@ -80,14 +81,13 @@ class Progress:
     а задачу читают когда угодно. Одна задача на прогон, один комментарий, правится раз в EVERY с.
     Нет GITHUB_TOKEN (запуск с машины) — молчит. Сбой GitHub прогон не роняет."""
 
-    def __init__(self, title, env=os.environ, resume=False):
-        self.title, self.env = title, env
+    def __init__(self, title, env=os.environ, name=None):
+        self.title, self.env, self.name = title, env, name or title
         self.token, self.repo = env.get("GITHUB_TOKEN"), env.get("GITHUB_REPOSITORY")
         self.issue = self.comment = None
         self.last = 0.0
         self.message = None  # живое сообщение в Телеграме (ZEP-193)
-        self.stage, self.resume = 0, resume
-        self.shown, self.packed = 0, time.time()  # сколько строк лога уже ушло пачками и когда
+        self.told = self.drawn = None  # его подпись и что на картинке: (порций, экзамен); None — текст
         if self.token and self.repo:
             run = (
                 f"{env.get('GITHUB_SERVER_URL', '')}/{self.repo}/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
@@ -136,9 +136,8 @@ class Progress:
         live = getattr(self, "live", None)
         if live and live.exists() and live.stat().st_size and not log.strip():
             log = unmangle(live.read_text(encoding="utf-8", errors="replace"))
-        self.pour(log, flush=force)
-        if not force:  # последний вызов — после конца ноутбука, живое сообщение уже убрано
-            self.tell(status, log)
+        log = brief.plain(log)
+        self.tell(status, log)
         if not self.issue or (not force and time.time() - self.last < EVERY):
             return
         self.last = time.time()
@@ -154,31 +153,41 @@ class Progress:
             self.comment = made and made["id"]
 
     def tell(self, status, log):
-        """Живое сообщение в Телеграм: первое — без звука, дальше правится на каждом опросе (раз в минуту)."""
-        stage = brief.last(brief.STAGE, log.replace("\\n", "\n"))
-        if stage and int(stage.group(1)) > self.stage:  # лог перечитывается с начала — назад не идём
-            self.stage = int(stage.group(1))
-            self.event(f"▶️ этап {stage.group(1)}/{stage.group(2)}: {stage.group(3)}")
-        text = brief.render(self.title, status, log)
-        if self.message:
-            bot("editMessageText", {"message_id": self.message, "text": text}, self.env)
+        """Живое сообщение в Телеграм, без звука: дашборд картинкой, под ней — где прогон сейчас (ZEP-201).
+        Картинка меняется, когда закончилась порция или бенч, подпись — на каждом опросе. До первой
+        порции рисовать нечего — только текст."""
+        log = log.replace("\\n", "\n")
+        text = brief.caption(self.name, status, log)
+        board = (len(dashboard.portions(log)), dashboard.exam(log))
+        if not board[0]:
+            board = None
+        if self.message and board == self.drawn:
+            if text != self.told:
+                field, method = ("caption", "editMessageCaption") if board else ("text", "editMessageText")
+                if bot(method, {"message_id": self.message, field: text}, self.env):
+                    self.told = text
+            return
+        photo = None
+        if board:
+            try:
+                photo = dashboard.draw(self.name, log, Path(tempfile.gettempdir()) / "dashboard.png")
+            except Exception as e:  # картинка не нарисовалась — прогон важнее, остаётся подпись
+                kaggle_run._note("warning", f"дашборд не нарисован: {type(e).__name__} {e}")
+        if photo and self.message and self.drawn:
+            media = {"type": "photo", "media": "attach://photo", "caption": text}
+            sent = bot("editMessageMedia", {"message_id": self.message, "media": media}, self.env, photo)
+            if sent:
+                self.told, self.drawn = text, board
+            return
+        if photo:
+            sent = bot("sendPhoto", {"caption": text, "disable_notification": True}, self.env, photo)
         else:
             sent = bot("sendMessage", {"text": text, "disable_notification": True}, self.env)
-            self.message = sent and sent.get("result", {}).get("message_id")
-
-    def pour(self, log, flush=False):
-        """Лог Kaggle — в Телеграм пачками, тихо и без чужих ошибок. Поток лога после обрыва идёт с начала:
-        пока строк меньше, чем уже показано, — ждём."""
-        ours = brief.ours(log)
-        if self.resume and ours:  # слежку перехватили на ходу: старое уже в Телеграме
-            self.shown, self.resume = max(0, len(ours) - TAIL), False
-        fresh = ours[self.shown :]
-        full = sum(len(x) + 1 for x in fresh) >= 3500
-        if not fresh or not (flush or full or time.time() - self.packed >= PACK):
-            return
-        self.shown, self.packed = self.shown + len(fresh), time.time()
-        for pack in brief.packs(fresh):
-            self.event(f"{brief.head(log)}\n{pack}")
+        if sent:
+            if self.message:  # был текст, стала картинка
+                bot("deleteMessage", {"message_id": self.message}, self.env)
+            self.message = sent.get("result", {}).get("message_id")
+            self.told, self.drawn = text, board
 
     def event(self, text):
         """Событие прогона — своим тихим сообщением; живое переезжает под него, чтобы быть последним."""
@@ -196,18 +205,37 @@ class Progress:
             self._api("PATCH", f"issues/{self.issue}", {"state": "closed", "state_reason": reason})
 
 
-def bot(method, body, env=os.environ):
+def multipart(body, photo):
+    """Поля и файл photo одним запросом multipart/form-data: (тело, Content-Type)."""
+    edge = uuid.uuid4().hex
+    parts = [
+        f'--{edge}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n'
+        f"{v if isinstance(v, str) else json.dumps(v)}\r\n"
+        for k, v in body.items()
+    ]
+    head = f'--{edge}\r\nContent-Disposition: form-data; name="photo"; filename="photo.png"\r\n'
+    head += "Content-Type: image/png\r\n\r\n"
+    data = "".join([*parts, head]).encode() + Path(photo).read_bytes() + f"\r\n--{edge}--\r\n".encode()
+    return data, f"multipart/form-data; boundary={edge}"
+
+
+def bot(method, body, env=os.environ, photo=None):
     """Метод Bot API своего бота (ZEP-193). Нет TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID — молчит;
     сбой Телеграма прогон не роняет."""
     token, chat = env.get("TELEGRAM_BOT_TOKEN"), env.get("TELEGRAM_CHAT_ID")
     if not token or not chat:
         return None
+    if photo:
+        data, kind = multipart({"chat_id": chat, **body}, photo)
+    else:
+        data = json.dumps({"chat_id": chat, "disable_web_page_preview": True, **body}).encode()
+        kind = "application/json"
     req = urllib.request.Request(
-        f"https://api.telegram.org/bot{token}/{method}",
-        data=json.dumps({"chat_id": chat, "disable_web_page_preview": True, **body}).encode(),
-        headers={"Content-Type": "application/json"},
+        f"https://api.telegram.org/bot{token}/{method}", data=data, headers={"Content-Type": kind}
     )
-    tries = RETRY if method == "sendMessage" else RETRY[:1]  # правка повторится сама через минуту
+    tries = (
+        RETRY if method in ("sendMessage", "sendPhoto") else RETRY[:1]
+    )  # правка повторится сама через минуту
     for pause in tries:
         time.sleep(pause)
         try:
@@ -444,11 +472,12 @@ def main(argv=None):
     a = ap.parse_args(argv)
     when = time.strftime("%d.%m %H:%M UTC", time.gmtime())
     version = a.attach
+    name = f"Saltic Coder v{a.model_version}" if a.model_version else "Saltic Coder"
     if a.attach:
         kid = (
             f"{kaggle_run.USER}/{SLUG}/{a.attach}"  # без версии Kaggle берёт последнюю — она может быть не та
         )
-        progress = Progress(f"saltic-coder: слежу за версией {a.attach} на Kaggle, {when}", resume=True)
+        progress = Progress(f"saltic-coder: слежу за версией {a.attach} на Kaggle, {when}", name=name)
     else:
         work = a.out / "kernel"
         shutil.rmtree(work, ignore_errors=True)
@@ -466,7 +495,7 @@ def main(argv=None):
         what = f"доучивание версии {a.from_version}" if a.from_version else "обучение"
         if "--export-only" in a.train_args:
             what = f"сборка GGUF из версии {a.from_version}"
-        progress = Progress(f"saltic-coder: {what} на Kaggle, {when}")
+        progress = Progress(f"saltic-coder: {what} на Kaggle, {when}", name=name)
         pushed = kaggle_run._kaggle(
             "kernels", "push", "-p", str(work), "--accelerator", kaggle_run.ACCELERATOR
         )
