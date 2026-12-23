@@ -56,9 +56,9 @@ model-index:
 |---|---|---|---|
 | `saltic-coder-gemma4-e2b-v0.5.BF16.gguf` | полная (родная для Gemma) | 8,7 ГБ | **последняя и лучшая версия** |
 | `saltic-coder-gemma4-e2b-v0.5-lora/` | адаптер LoRA, r = 64 | | надеть на базу самому или учить дальше |
-| `saltic-coder-gemma4-e2b-v0.4*` и [теги прошлых версий](https://huggingface.co/Zephyr-M/saltic-coder/tree/v0.4) | BF16, Q8, Q4 | 8,7 / 5,0 / 3,4 ГБ | прошлые версии, для сравнения |
+| прошлые версии — в тегах: [v0.4](https://huggingface.co/Zephyr-M/saltic-coder/tree/v0.4), [v0.4-r64-sft](https://huggingface.co/Zephyr-M/saltic-coder/tree/v0.4-r64-sft), [v0.3](https://huggingface.co/Zephyr-M/saltic-coder/tree/v0.3), [v0.2](https://huggingface.co/Zephyr-M/saltic-coder/tree/v0.2) | BF16, Q8, Q4 | 8,7 / 5,0 / 3,4 ГБ | для сравнения |
 
-В `main` лежит последняя версия; каждая версия закреплена тегом: `v0.5`, `v0.4`, `v0.4-r64-sft`… (Files → ветка/тег).
+В `main` лежит только последняя версия; каждая версия закреплена тегом: `v0.5`, `v0.4`, `v0.4-r64-sft`… (Files → ветка/тег).
 
 **Дальше выходят только BF16 и адаптер.** Знание Saltic сидит в тонком слое адаптера, и сжатие бьёт по
 нему первым: в 4 битах модель путает синтаксис. Нужен файл меньше — его собирает `llama-quantize` из BF16.

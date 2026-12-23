@@ -346,6 +346,13 @@ def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=()):
         f"Hugging Face: проверка main — {'нет ' + ', '.join(lost) if lost else 'все нужные файлы на месте'}",
         flush=True,
     )
+    if tag and not lost:
+        from saltic_coder import hub  # noqa: PLC0415 — нужен только при выгрузке
+
+        try:
+            hub.tidy(api, repo, tag.removeprefix("v"))
+        except Exception as e:  # модель уже выложена: уборка прогон не роняет, но видна
+            kaggle_run._note("warning", f"уборка main на Hugging Face не прошла: {e}")
     return repo, lost
 
 

@@ -456,6 +456,24 @@ def test_hub_moves_tag_writes_row_and_checks_files(tmp_path, monkeypatch):
     assert lost == ["m.BF16.gguf"]
 
 
+def test_main_keeps_only_newest_version():
+    # Given в main три версии, When уборка, Then остаются BF16 и адаптер новой; чего нет в теге — не трогаем.
+    hub = pytest.importorskip("saltic_coder.hub")
+    p = "saltic-coder-gemma4-e2b-v"
+    keep = [f"{p}0.5.BF16.gguf", f"{p}0.5-lora/adapter_config.json", "README.md", "charts/x.png"]
+    old = [
+        f"{p}0.5.Q4_K_M.gguf",
+        f"{p}0.4.BF16.gguf",
+        f"{p}0.4-r64-sft-lora/a.json",
+        f"{p}0.4-r64-sft.Q8_0.gguf",
+    ]
+    lone = [f"{p}0.3.Q8_0.gguf"]  # в теге его нет
+    tagged = lambda v: set() if v == "0.3" else set(old)  # noqa: E731
+    assert sorted(hub.stale(keep + old + lone, "0.5", tagged)) == sorted(old)
+    assert hub.stale([*old, *keep[1:]], "0.5", tagged) == []  # BF16 ещё не приехал
+    assert hub.stale(keep + old, "0.4", tagged) == []  # пересборка старой версии новую не сносит
+
+
 def fake_bot(monkeypatch, sent):
     def urlopen(req, timeout):
         sent.append(req)

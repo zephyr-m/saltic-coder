@@ -10,6 +10,7 @@
 
 import argparse
 import os
+import re
 from pathlib import Path
 
 from huggingface_hub import CommitOperationAdd, CommitOperationCopy, CommitOperationDelete, HfApi
@@ -28,6 +29,46 @@ def moves(files, renames, dirs):
     return out
 
 
+OURS = re.compile(r"^saltic-coder-gemma4-e2b-v([^/]+?)(-lora/.+|\.[A-Za-z0-9_]+\.gguf)$")
+
+
+def stale(files, version, tagged):
+    """Лишнее в main: всё, кроме BF16 и адаптера версии version. Удаляем, только если файл лежит в теге своей
+    версии (tagged: версия → файлы тега). BF16 ещё нет или в main есть версия новее — не трогаем ничего."""
+    number = lambda v: tuple(int(x) for x in re.match(r"[\d.]*\d", v).group().split("."))  # noqa: E731
+    found = {f: m.groups() for f in files if (m := OURS.match(f)) and m.group(1)[0].isdigit()}
+    if (version, ".BF16.gguf") not in found.values() or any(
+        number(v) > number(version) for v, _ in found.values()
+    ):
+        return []
+    return [
+        f
+        for f, (v, tail) in found.items()
+        if not (v == version and (tail == ".BF16.gguf" or tail.startswith("-lora/"))) and f in tagged(v)
+    ]
+
+
+def tidy(api, repo, version):
+    """В main — только последняя версия, прошлые — в тегах (ZEP-198). Зовёт каждая выгрузка."""
+    tags = {t.name for t in api.list_repo_refs(repo).tags}
+    cache = {}
+
+    def tagged(v):
+        if v not in cache:
+            cache[v] = set(api.list_repo_files(repo, revision=f"v{v}")) if f"v{v}" in tags else set()
+        return cache[v]
+
+    gone = stale(api.list_repo_files(repo), version, tagged)
+    if gone:
+        api.create_commit(
+            repo,
+            operations=[CommitOperationDelete(path_in_repo=f) for f in gone],
+            commit_message=f"В main только v{version}, прошлые версии — в тегах",
+        )
+    print(f"Hugging Face: убрано из main (осталось в тегах): {', '.join(gone) or 'ничего'}", flush=True)
+    return gone
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--rename", action="append", default=[], metavar="СТАРОЕ=НОВОЕ")
@@ -44,6 +85,7 @@ def main(argv=None):
         metavar="ПРЕФИКС",
         help="убрать из main файлы с префиксом",
     )
+    ap.add_argument("--tidy", metavar="ВЕРСИЯ", help="оставить в main только эту версию: BF16 и адаптер")
     a = ap.parse_args(argv)
     api = HfApi(token=os.environ["HF_TOKEN"])
     repo = f"{api.whoami()['name']}/{HF_REPO}"
@@ -68,6 +110,8 @@ def main(argv=None):
         ops.append(CommitOperationAdd(path_in_repo="README.md", path_or_fileobj=text.encode("utf-8")))
     for old, new in pairs:
         print(f"{old} → {new}", flush=True)
+    if a.tidy:
+        tidy(api, repo, a.tidy)
     if not ops:
         print(f"{repo}: менять нечего; файлы: {files}", flush=True)
         return
