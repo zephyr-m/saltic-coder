@@ -538,6 +538,23 @@ def test_brief_shows_share_of_whole_stage():
     assert "очереди" in brief.render("прогон", "queued", "", 1)
 
 
+def test_log_goes_to_telegram_in_packs(monkeypatch):
+    # Given лог с чужими ошибками, When опросы, Then наши строки уходят пачкой, один раз, без ошибок.
+    told = []
+    monkeypatch.setattr(launch, "telegram", lambda text, *a, **k: told.append(text))
+    progress = launch.Progress("прогон", env={})
+    log = "  шаг 1 · награда 1\nTraceback: boom\nWarning: x\n  ⚖ судья · партия 1\n"
+    progress.pour(log)
+    assert told == []  # рано: ни размера, ни времени
+    progress.pour(log, flush=True)
+    progress.pour(log, flush=True)
+    assert told == ["  шаг 1 · награда 1\n  ⚖ судья · партия 1"]
+    progress.pour("  шаг 1 · награда 1\n", flush=True)  # поток начался заново
+    progress.pour(json.dumps([{"data": log}, {"data": "  шаг 2 · награда 1\n"}]), flush=True)
+    assert told[1:] == ["  шаг 2 · награда 1"]
+    assert [len(p) for p in brief.packs(["а" * 300] * 30)] == [3611, 3611, 1805]
+
+
 def test_progress_edits_one_telegram_message(monkeypatch):
     # Given бот задан, When два опроса, Then первое сообщение без звука, второе — правка его же.
     sent = []

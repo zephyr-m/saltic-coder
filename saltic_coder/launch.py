@@ -37,6 +37,7 @@ BASE_TAG = "gemma4-e2b"  # база в имени файла: адаптер п�
 PUSHED = re.compile(r"[Kk]ernel version (\d+)")  # «Kernel version 5 successfully pushed»
 
 SLUG = "saltic-coder"
+PACK = 300  # с между пачками лога Kaggle в Телеграм; набралось на целое сообщение — раньше
 EVERY = 600  # с между обновлениями хода прогона на GitHub
 TAIL = 40  # строк лога Kaggle в обновлении
 DATASET = f"{kaggle_run.USER}/{SLUG}-lora"  # адаптер для доучивания (ZEP-152)
@@ -82,6 +83,7 @@ class Progress:
         self.last = 0.0
         self.start, self.message = time.time(), None  # живое сообщение в Телеграме (ZEP-193)
         self.stage = 0
+        self.shown, self.packed = 0, time.time()  # сколько строк лога уже ушло пачками и когда
         if self.token and self.repo:
             run = (
                 f"{env.get('GITHUB_SERVER_URL', '')}/{self.repo}/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
@@ -130,6 +132,7 @@ class Progress:
         live = getattr(self, "live", None)
         if live and live.exists() and live.stat().st_size and not log.strip():
             log = unmangle(live.read_text(encoding="utf-8", errors="replace"))
+        self.pour(log, flush=force)
         if not force:  # последний вызов — после конца ноутбука, живое сообщение уже убрано
             self.tell(status, log)
         if not self.issue or (not force and time.time() - self.last < EVERY):
@@ -157,6 +160,17 @@ class Progress:
         else:
             sent = bot("sendMessage", {"text": text, "disable_notification": True}, self.env)
             self.message = sent and sent.get("result", {}).get("message_id")
+
+    def pour(self, log, flush=False):
+        """Лог Kaggle — в Телеграм пачками, тихо и без чужих ошибок. Поток лога после обрыва идёт с начала:
+        пока строк меньше, чем уже показано, — ждём."""
+        fresh = brief.ours(log)[self.shown :]
+        full = sum(len(x) + 1 for x in fresh) >= 3500
+        if not fresh or not (flush or full or time.time() - self.packed >= PACK):
+            return
+        self.shown, self.packed = self.shown + len(fresh), time.time()
+        for pack in brief.packs(fresh):
+            self.event(pack)
 
     def event(self, text):
         """Событие прогона — своим тихим сообщением; живое переезжает под него, чтобы быть последним."""
