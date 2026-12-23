@@ -373,6 +373,23 @@ def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=()):
     return repo, lost
 
 
+def watch_on(version, a, env=os.environ):
+    """Новый job того же workflow, который следит за версией version до конца; True — запущен."""
+    inputs = {"attach": version, "train_args": a.train_args}
+    inputs |= {"from_version": a.from_version or "", "model_version": a.model_version or ""}
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{env['GITHUB_REPOSITORY']}/actions/workflows/saltic-coder.yml/dispatches",
+        data=json.dumps({"ref": env.get("GITHUB_REF_NAME") or "main", "inputs": inputs}).encode(),
+        headers={"Authorization": f"Bearer {env['GITHUB_TOKEN']}", "Accept": "application/vnd.github+json"},
+    )
+    try:
+        urllib.request.urlopen(req, timeout=30).close()
+    except (urllib.error.URLError, OSError) as e:
+        kaggle_run._note("error", f"слежку за версией {version} не передать: {e}")
+        return False
+    return True
+
+
 def summary(out):
     """Сводки бенча до и после из вывода ноутбука: {"before": {...}, "after": {...}}."""
     found = {}
@@ -438,6 +455,11 @@ def main(argv=None):
     progress.follow(kid, a.out / "kaggle-live.log")
     status = kaggle_run._wait(kid, time.time() + a.hours * 3600, on_poll=progress)
     progress.stop()
+    late = not any(d in status for d in kaggle_run.DONE) and version != "?" and os.environ.get("GITHUB_TOKEN")
+    if late and watch_on(version, a):  # прогон длиннее job GitHub (6 ч): слежку берёт следующий job
+        progress.event("⏭ у GitHub вышло время, слежу дальше новым прогоном; Kaggle учится как учился")
+        REPORTED.append(True)
+        return
     progress.event(f"⬇️ Kaggle → GitHub: ноутбук закончил ({status.strip() or 'время вышло'}), забираю файлы")
     kaggle_run._kaggle("kernels", "output", kid, "-p", str(a.out))
     # лог ноутбука — в артефакт целиком, хвост — в аннотацию: ошибку видно без захода на Kaggle

@@ -30,7 +30,13 @@ PROGRAMS = HERE / "programs" / "tasks.jsonl"
 ANSWER_HINT = "Ответь кодом в одном блоке ```saltic```."
 
 # Намеренно ошибочный код: учить на нём нельзя.
-EXCLUDE_PARTS = ("/checks/errors/", "/tests/fixtures/", "/.git/", "/.cache/")
+EXCLUDE_PARTS = (
+    "/checks/errors/",
+    "/tests/fixtures/",
+    "/.git/",
+    "/.cache/",
+    "/languages/run/v12/",
+)  # v12 — движок JavaScript (ZEP-191)
 
 SKILL_OPEN = re.compile(r"^(?P<indent>[ \t]*)skill (?P<name>\w+)\([^)]*\)\s*\{\s*$")
 

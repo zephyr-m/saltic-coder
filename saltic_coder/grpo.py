@@ -18,9 +18,10 @@ from transformers import TrainerCallback
 from transformers.trainer_callback import PrinterCallback
 from trl import GRPOConfig, GRPOTrainer
 
-from saltic_coder import bench
+from saltic_coder import bench, practice
 
 REWARD_SOLVED, REWARD_BUILT = 1.0, 0.2
+PORTION = 160  # задач стажировки на порцию: за 20 минут T4 проходит около 130
 REPAIRS_PER_KIND = 100  # починок одного вида: «забытый use» простой, им не забивать набор
 
 LEGEND = """  как читать строки самообучения:
@@ -58,29 +59,55 @@ def tasks_dataset(path=bench.PROGRAMS, repairs=bench.PROGRAMS.parent / "repairs.
     return Dataset.from_list(rows)
 
 
+def practice_dataset(rows):
+    """Постановки стажировки → подсказки для GRPO; tests — скрытая от модели программа проверки."""
+    return Dataset.from_list(
+        [
+            {
+                "prompt": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": bench.prompt({"prompt": practice.prompt(r)})}],
+                    }
+                ],
+                "expected": practice.expected(r),
+                "task_id": r["id"],
+                "tests": practice.harness(r),
+            }
+            for r in rows
+        ]
+    )
+
+
 class Judge:
     """Награда GRPO: собрать и запустить каждое решение; счётчики шага — в лог."""
 
     __name__ = "saltic_compiler"  # trl подписывает награду именем функции
 
-    def __init__(self, compiler, saltic_home, log=print):
+    def __init__(self, compiler, saltic_home, log=print, pool=None):
         self.compiler, self.saltic_home, self.log = compiler, saltic_home, log
+        self.pool = pool  # стажировка: сюда счёт по задачам для фильтра (ZEP-196)
         self.step = 0
 
-    def score(self, text, expected, workdir):
-        built, passed, _ = bench.judge(
-            bench.extract_code(text), expected, self.compiler, workdir, saltic_home=self.saltic_home
-        )
+    def score(self, text, expected, workdir, tests=""):
+        code = bench.extract_code(text)
+        if tests:
+            code = practice.program(code, tests)
+        built, passed, _ = bench.judge(code, expected, self.compiler, workdir, saltic_home=self.saltic_home)
         return REWARD_SOLVED if passed else (REWARD_BUILT if built else 0.0)
 
-    def __call__(self, prompts, completions, expected, task_id=None, **_kwargs):
+    def __call__(self, prompts, completions, expected, task_id=None, tests=None, **_kwargs):
         texts = [c[0]["content"] if isinstance(c, list) else c for c in completions]
         with tempfile.TemporaryDirectory() as tmp:
-            rewards = [self.score(t, e, tmp) for t, e in zip(texts, expected, strict=True)]
+            hidden = tests or [""] * len(texts)
+            rewards = [self.score(t, e, tmp, h) for t, e, h in zip(texts, expected, hidden, strict=True)]
         self.step += 1
         solved = sum(r == REWARD_SOLVED for r in rewards)
         built = sum(r > 0 for r in rewards)
         ids = sorted(set(task_id or []))
+        for i in ids if self.pool else []:
+            mine = [r == REWARD_SOLVED for r, t in zip(rewards, task_id, strict=True) if t == i]
+            self.pool.seen(i, sum(mine), len(mine))
         self.log(
             f"  ⚖ судья · партия {self.step} · задачи {', '.join(ids)} · "
             f"решено {solved}/{len(rewards)} · собралось {built}/{len(rewards)}"
@@ -161,23 +188,31 @@ def chunks(total, every):
 def run(model, tokenizer, a, note=print, replay=None):
     """Самообучение порциями; между порциями replay(номер) — повтор старого (ZEP-162).
     Время повтора входит в общий бюджет --grpo-minutes."""
-    ds = tasks_dataset()
-    fixes = sum("~" in i for i in ds["task_id"])
-    note(f"из них починок по настоящей ошибке компилятора: {fixes}")
-    note(f"задач: {len(ds)}; на каждую {a.grpo_generations} решения, до {a.grpo_max_new} токенов")
-    note(f"время: {a.grpo_minutes} мин; бенч сюда не входит — он проверит итог честно")
+    pool = practice.Pool(practice.load()[1]) if getattr(a, "practice", False) else None
+    if pool:
+        total = len(pool.rows)
+        note("стажировка: условие по-русски, тесты скрыты; сначала лёгкие, выученное больше не даём")
+    else:
+        ds = tasks_dataset()
+        total = len(ds)
+        fixes = sum("~" in i for i in ds["task_id"])
+        note(f"из них починок по настоящей ошибке компилятора: {fixes}")
+    note(f"задач: {total}; на каждую {a.grpo_generations} решения, до {a.grpo_max_new} токенов")
+    note(f"время: {a.grpo_minutes:g} мин; бенч сюда не входит — он проверит итог честно")
     print(LEGEND, flush=True)
     end = time.time() + a.grpo_minutes * 60
     plan = chunks(a.grpo_minutes, getattr(a, "replay_every", 0) if replay else 0)
     if len(plan) > 1:
         note(f"порций самообучения: {len(plan)} по ~{plan[0]:g} мин, между ними повтор старого")
-    judge, stats = Judge(a.compiler, a.saltic_home), None
+    judge, stats = Judge(a.compiler, a.saltic_home, pool=pool), None
     for i, minutes in enumerate(plan):
         left = (end - time.time()) / 60
         if left < 1:
             break
         if len(plan) > 1:
             note(f"порция {i + 1}/{len(plan)} самообучения: {min(minutes, left):.0f} мин")
+        if pool:
+            ds = practice_dataset(pool.pick(PORTION))
         trainer = GRPOTrainer(
             model=model,
             processing_class=tokenizer,
@@ -188,6 +223,9 @@ def run(model, tokenizer, a, note=print, replay=None):
         )
         trainer.remove_callback(PrinterCallback)  # сырые словари — дубль строк Clock
         stats = trainer.train()
+        if pool:
+            note(pool.report())
+            pool.save(a.out / "practice.json")
         if replay and i < len(plan) - 1 and end - time.time() > 120:
             replay(i)
     return stats

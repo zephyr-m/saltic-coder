@@ -13,7 +13,7 @@ from unittest import mock
 
 import pytest
 
-from saltic_coder import bench, brief, card, collect, launch, tell
+from saltic_coder import bench, brief, card, collect, launch, practice, tell
 
 FILE = """-- wallet — кошелёк: копит сумму.
 
@@ -311,7 +311,7 @@ def test_grpo_judge_rewards(tmp_path):
 
     j = grpo.Judge("compiler", None, log=lambda _s: None)
     verdicts = {"good": (True, True, ""), "built": (True, False, ""), "bad": (False, False, "")}
-    j.score = lambda text, _e, _w: (
+    j.score = lambda text, _e, _w, _tests: (
         grpo.REWARD_SOLVED if verdicts[text][1] else (grpo.REWARD_BUILT if verdicts[text][0] else 0.0)
     )
     got = j(None, [[{"content": "good"}], [{"content": "built"}], [{"content": "bad"}]], ["1", "1", "1"])
@@ -638,3 +638,37 @@ def test_notebook_refuses_wrong_adapter(tmp_path):
     nb["LORA_SHA"] = launch.hashlib.sha256(b"new").hexdigest()
     with pytest.raises(SystemExit, match="не тот адаптер"):
         nb["find_lora"]()
+
+
+def test_practice_harness_hides_tests_and_drops_own_program():
+    # Given ответ модели со своей program(), When сборка, Then её program() нет, тесты — наши, use io есть.
+    ready, tasks = practice.load()
+    assert len(ready) == 40 and len(tasks) > 950
+    row = {"signature": "twice(n)", "task": "Удвой n.", "tests": [{"args": ["2"], "expected": "4"}]}
+    answer = 'skill twice(n) {\n    out n * 2\n}\n\nprogram() {\n    io.show("4")\n    out none\n}\n'
+    code = practice.program(answer, practice.harness(row))
+    assert code.startswith("use io\n") and code.count("program()") == 1 and "@r0 = twice(2)" in code
+    assert "2" not in practice.prompt(row) and practice.expected(row) == "4"
+
+
+def test_practice_pool_keeps_what_teaches():
+    # Given счёт по задачам, When pick, Then «иногда» — снова, «всегда» — никогда, «ни разу» — последними.
+    rows = [{"id": i, "step": s} for i, s in (("a", 1), ("b", 1), ("c", 1), ("d", 2), ("e", 3))]
+    pool = practice.Pool(rows)
+    for i, ok in (("a", 4), ("b", 2), ("c", 0)):
+        pool.seen(i, ok, 4)
+    assert [r["id"] for r in pool.pick(3)] == ["b", "d", "e"]
+    assert [r["id"] for r in pool.pick(9)] == ["b", "d", "e", "c"]
+    assert "всегда решает 1, иногда 1, никогда 1, ещё не видела 2" in pool.report()
+
+
+def test_long_run_hands_watch_to_next_job(monkeypatch):
+    # Given у job кончилось время, When watch_on, Then новый job следит за той же версией с теми же именами.
+    sent = []
+    monkeypatch.setattr(
+        launch.urllib.request, "urlopen", lambda r, timeout: sent.append(r) or io.BytesIO(b"")
+    )
+    a = mock.Mock(train_args="--practice", from_version="19", model_version="0.6")
+    assert launch.watch_on("21", a, {"GITHUB_REPOSITORY": "z/s", "GITHUB_TOKEN": "T"})
+    inputs = json.loads(sent[0].data)["inputs"]
+    assert (inputs["attach"], inputs["model_version"], inputs["from_version"]) == ("21", "0.6", "19")

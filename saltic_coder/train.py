@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 import torch
-from datasets import load_dataset
+from datasets import Dataset, load_dataset
 from transformers import TrainerCallback
 from transformers.trainer_callback import PrinterCallback
 from trl import SFTConfig, SFTTrainer
@@ -112,23 +112,22 @@ def make_generate(model, tokenizer, temperature=0.7, max_new_tokens=1024):
     return generate
 
 
+def to_text(tokenizer, messages):
+    """Разговор → текст в шаблоне чата."""
+    text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
+    return text.removeprefix("<bos>")
+
+
 def dataset(tokenizer, data):
     """train/eval из collect.py → текст в шаблоне чата."""
     ds = load_dataset(
         "json", data_files={"train": str(data / "train.jsonl"), "eval": str(data / "eval.jsonl")}
     )
 
-    def to_text(batch):
-        return {
-            "text": [
-                tokenizer.apply_chat_template(m, tokenize=False, add_generation_prompt=False).removeprefix(
-                    "<bos>"
-                )
-                for m in batch["messages"]
-            ]
-        }
+    def texts(batch):
+        return {"text": [to_text(tokenizer, m) for m in batch["messages"]]}
 
-    return ds.map(to_text, batched=True, remove_columns=ds["train"].column_names)
+    return ds.map(texts, batched=True, remove_columns=ds["train"].column_names)
 
 
 def train(model, tokenizer, ds, a):
@@ -250,6 +249,9 @@ def main(argv=None):
         "--export-only", action="store_true", help="только GGUF из --from-lora: без обучения и бенча"
     )
     ap.add_argument("--grpo-minutes", type=float, default=0, help="самообучение с компилятором, минут")
+    ap.add_argument(
+        "--practice", action="store_true", help="самообучение на постановках стажировки со скрытыми тестами"
+    )
     ap.add_argument("--grpo-generations", type=int, default=4, help="решений на задачу за шаг")
     ap.add_argument("--grpo-max-new", type=int, default=512, help="токенов в решении")
     ap.add_argument(
@@ -317,6 +319,27 @@ def main(argv=None):
 
             def again(chunk):
                 return replay(model, tokenizer, old, a, chunk)
+
+        if a.practice:
+            from saltic_coder import collect, practice  # noqa: PLC0415
+
+            ready = practice.examples(practice.load()[0])
+            note(f"разминка: {len(ready)} готовых ответов — формат стажировки и новые функции языка")
+            rows = [
+                {
+                    "messages": [
+                        {"role": "user", "content": f"{p}\n\n{collect.ANSWER_HINT}"},
+                        {"role": "assistant", "content": collect.fence(s)},
+                    ]
+                }
+                for p, s in ready
+            ]
+            replay(
+                model,
+                tokenizer,
+                Dataset.from_list([{"text": to_text(tokenizer, r["messages"])} for r in rows]),
+                a,
+            )
 
         stats = grpo.run(model, tokenizer, a, note, replay=again)
     else:

@@ -1,0 +1,94 @@
+"""Стажировка (ZEP-160): условие и подпись навыка, тесты модель не видит.
+
+Модель пишет навык, судья дописывает program(), который вызывает его на всех тестах, и сверяет вывод.
+Свою program() модель пишет по привычке — судья её убирает, а не наказывает за неё.
+"""
+
+import collections
+import json
+import random
+import re
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PROGRAM = re.compile(r"^program\s*\(.*?^\}[ \t]*\n?", re.MULTILINE | re.DOTALL)
+
+
+def load():
+    """(с решениями — для разминки, без решений — для самообучения)."""
+    rows = [json.loads(x) for p in sorted(HERE.glob("block*.jsonl")) for x in p.open(encoding="utf-8")]
+    return [r for r in rows if "solution" in r], [r for r in rows if "solution" not in r]
+
+
+def prompt(row):
+    return (
+        f"Напиши на Saltic навык `skill {row['signature']}`. {row['task']}\n\n"
+        "Навык возвращает ответ через out. Программа program() не нужна: её допишет проверка."
+    )
+
+
+def expected(row):
+    return "\n".join(t["expected"] for t in row["tests"])
+
+
+def harness(row):
+    name, lines = row["signature"].split("(")[0], ["", "program() {"]
+    for i, t in enumerate(row["tests"]):
+        lines += [f"    @r{i} = {name}({', '.join(t['args'])})", f'    io.show("{{r{i}}}")']
+    return "\n".join([*lines, "    out none", "}", ""])
+
+
+def program(code, tests):
+    """Навык модели → целая программа со скрытыми тестами (tests — то, что вернул harness)."""
+    code = PROGRAM.sub("", code)
+    return ("" if re.search(r"^use io\b", code, re.MULTILINE) else "use io\n\n") + code + tests
+
+
+def examples(rows):
+    """Готовые ответы для разминки: постановки с решениями и примеры новых функций языка."""
+    ready = [json.loads(x) for x in (HERE / "examples.jsonl").open(encoding="utf-8")]
+    return [(prompt(r), r["solution"]) for r in rows] + [(r["prompt"], r["solution"]) for r in ready]
+
+
+class Pool:
+    """Какие задачи давать дальше (ZEP-196). Решена всеми попытками — выучена, больше не даём. Ни одной —
+    откладываем до конца. Решена частью попыток — есть с чем сравнивать, даём снова. Новые — от лёгких."""
+
+    def __init__(self, rows, seed=3407):
+        self.rng = random.Random(seed)
+        self.rows = {r["id"]: r for r in rows}
+        self.new = [r["id"] for r in sorted(rows, key=lambda r: (r.get("step", 1), self.rng.random()))]
+        self.last, self.looks = {}, collections.Counter()
+
+    def seen(self, task_id, solved, n):
+        if task_id in self.rows and n:
+            self.last[task_id] = solved / n
+            self.looks[task_id] += 1
+
+    def split(self):
+        always = [i for i, x in self.last.items() if x == 1]
+        never = [i for i, x in self.last.items() if x == 0]
+        return always, never, [i for i, x in self.last.items() if 0 < x < 1]
+
+    def pick(self, n):
+        _, never, mixed = self.split()
+        fresh = [i for i in self.new if i not in self.last]
+        self.rng.shuffle(mixed)
+        self.rng.shuffle(never)
+        got = mixed[: n // 2]
+        got += fresh[: n - len(got)]
+        got += [i for i in mixed if i not in got][: n - len(got)]
+        got += never[: n - len(got)]
+        return [self.rows[i] for i in got]
+
+    def report(self):
+        always, never, mixed = self.split()
+        left = len(self.rows) - len(self.last)
+        return (
+            f"стажировка: всегда решает {len(always)}, иногда {len(mixed)}, "
+            f"никогда {len(never)}, ещё не видела {left}"
+        )
+
+    def save(self, path):
+        body = {i: {"share": x, "looks": self.looks[i]} for i, x in self.last.items()}
+        path.write_text(json.dumps(body, ensure_ascii=False, indent=1), encoding="utf-8")

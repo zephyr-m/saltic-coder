@@ -23,6 +23,7 @@ on:
         default: ""
 permissions:
   contents: read
+  actions: write  # прогон дольше 6 ч: передаёт слежку следующему job
   issues: write  # ход прогона — задачей GitHub с меткой saltic-coder (лог Kaggle раз в 10 мин)
 jobs:
   train:
