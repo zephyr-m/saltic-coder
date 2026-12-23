@@ -80,7 +80,7 @@ class Progress:
         self.issue = self.comment = None
         self.last = 0.0
         self.start, self.message = time.time(), None  # живое сообщение в Телеграме (ZEP-193)
-        self.stage = None
+        self.stage = 0
         if self.token and self.repo:
             run = (
                 f"{env.get('GITHUB_SERVER_URL', '')}/{self.repo}/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
@@ -147,8 +147,8 @@ class Progress:
     def tell(self, status, log):
         """Живое сообщение в Телеграм: первое — без звука, дальше правится на каждом опросе (раз в минуту)."""
         stage = brief.last(brief.STAGE, log.replace("\\n", "\n"))
-        if stage and stage.group(1, 3) != self.stage:
-            self.stage = stage.group(1, 3)
+        if stage and int(stage.group(1)) > self.stage:  # лог перечитывается с начала — назад не идём
+            self.stage = int(stage.group(1))
             self.event(f"▶️ этап {stage.group(1)}/{stage.group(2)}: {stage.group(3)}")
         text = brief.render(self.title, status, log, (time.time() - self.start) / 60)
         if self.message:
