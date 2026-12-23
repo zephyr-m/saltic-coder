@@ -144,7 +144,8 @@ class Progress:
         self.last = time.time()
         tail = "\n".join(log.strip().splitlines()[-TAIL:])[-60000:]
         body = {
-            "body": f"**{status.strip() or '…'}** · {time.strftime('%H:%M UTC', time.gmtime())}\n\n```\n{tail}\n```"
+            "body": f"**{status.strip() or '…'}** · {time.strftime('%H:%M UTC', time.gmtime())}\n\n"
+            f"```\n{brief.render(self.title, status, log)}\n```\n\n```\n{tail}\n```"
         }
         if self.comment:
             self._api("PATCH", f"issues/comments/{self.comment}", body)

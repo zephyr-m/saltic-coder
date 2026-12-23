@@ -17,7 +17,11 @@ REPLAY = 4  # мин на повтор старого между порциям�
 MINUTES = re.compile(r"· время: (\d+)(?:\.\d+)? мин; бенч")
 SFT = re.compile(r"шаг (\d+)/(\d+) \((\d+)%\)")
 JUDGE = re.compile(r"решено (\d+)/(\d+) · собралось (\d+)/(\d+)")
-POOL = re.compile(r"стажировка: (всегда решает .+)")
+POOL = re.compile(
+    r"стажировка: всегда решает (\d+), иногда (\d+), никогда (\d+), ещё не видела (\d+)"
+    r"(?: · научилась с повторов (\d+))?"
+)
+BATCH = re.compile(r"партия \d+ · задачи (.+?) · решено (\d+)/(\d+)")
 BENCH = re.compile(r"^\s*(?:бенч \d+/\d+ · )?([✓✗]) \S+ +pass", re.MULTILINE)
 TASKS = 50  # задач в бенче
 RECENT = 20  # партий самообучения в средней по свежим
@@ -83,6 +87,41 @@ def selflearn(part):
     return min(1, (before + done) / int(total.group(1))), f"порция {n}, {what}"
 
 
+def history(log):
+    """Ход стажировки по порциям: [(решает 4 из 4, научилась с повторов, доля решённого за порцию)] и
+    остаток последней сводки. Выученное больше не дают, поэтому повтор задачи значит, что раньше она не
+    давалась; в логах без счёта «научилась» такие задачи видны, когда партия решена целиком."""
+    rows, rest, seen, learned, ok, total = [], None, set(), set(), 0, 0
+    for line in log.splitlines():
+        batch, pool = BATCH.search(line), POOL.search(line)
+        if batch:
+            ids = {x.split()[0] for x in batch.group(1).split(", ")}
+            solved, n = int(batch.group(2)), int(batch.group(3))
+            learned |= ids & seen if solved == n else set()
+            seen |= ids
+            ok, total = ok + solved, total + n
+        elif pool:
+            always, mixed, never, left, exact = pool.groups()
+            rows.append((int(always), int(exact or len(learned)), ok / total if total else 0))
+            rest = f"иногда {mixed}, никогда {never}, ещё не видела {left}"
+            ok = total = 0
+    return rows, rest
+
+
+def growth(log):
+    """Рост по порциям — столбиками для живого сообщения."""
+    rows, rest = history(log)
+    if not rows:
+        return []
+    top, lines, was = max(1, *(r[0] for r in rows)), ["📈 решает 4 из 4, по порциям:"], 0
+    for i, (always, _, _) in enumerate(rows, 1):
+        lines.append(f"{i}. {'▓' * max(1, round(always / top * 10))} {always} (+{always - was})")
+        was = always
+    lines.append("🎓 раньше не давались, теперь 4 из 4: " + " → ".join(str(r[1]) for r in rows))
+    lines.append("решено за порцию: " + " → ".join(f"{r[2]:.0%}" for r in rows))
+    return [*lines, f"остальные: {rest}"]
+
+
 def position(log):
     """Где прогон сейчас: (номер этапа, доля этапа или None, подробность). Этапа ещё нет — номер 0."""
     log = log.replace("\\n", "\n")
@@ -139,7 +178,7 @@ def render(title, status, log, now=None):
             lines.append(
                 f"последние {len(judged)} партий: решено {ok / total:.0%}, собралось {built / total:.0%}"
             )
-        pool = last(POOL, log)
-        lines += [pool.group(1).strip()] if pool else []
+    if n >= 5:  # и на бенче: рост за всё обучение остаётся на виду
+        lines += growth(log.replace("\\n", "\n"))
     clock = time.strftime("%H:%M", time.gmtime((time.time() if now is None else now) + ZONE))
     return "\n".join([*lines, f"обновлено в {clock}"])

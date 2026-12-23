@@ -558,6 +558,34 @@ def test_brief_reads_new_lines_and_bench():
     assert launch.unmangle('{"stream_name":"stdout","time":1.5,"data":"  Ð¿Ð¾Ð²Ñ^BÐ¾Ñ^@ Ñ^AÑ') == "  повтор с"
 
 
+def test_brief_shows_growth_by_portion():
+    # Given две порции, во второй b вернулась и решена, When живое сообщение, Then виден рост по порциям.
+    log = (
+        "ЭТАП 5/6 · самообучение с компилятором  (с начала 1.0 мин)\n"
+        "⚖ судья · партия 1 · задачи a, b · решено 5/8 · собралось 8/8\n"
+        "  · стажировка: всегда решает 1, иногда 1, никогда 0, ещё не видела 3\n"
+        "⚖ судья · партия 2 · задачи b, c · решено 8/8 · собралось 8/8\n"
+        "  · стажировка: всегда решает 3, иногда 0, никогда 0, ещё не видела 2\n"
+    )
+    text = brief.render("x", "running", log)
+    assert "1. ▓▓▓ 1 (+1)\n2. ▓▓▓▓▓▓▓▓▓▓ 3 (+2)" in text
+    assert "теперь 4 из 4: 0 → 1" in text and "решено за порцию: 62% → 100%" in text
+    exact = log.replace("ещё не видела 2", "ещё не видела 2 · научилась с повторов 7, за эту порцию 7")
+    assert "теперь 4 из 4: 0 → 7" in brief.render("x", "running", exact)
+
+
+def test_pool_tells_when_a_task_is_learned():
+    # Given задача давалась наполовину, When решена всеми попытками, Then строка «научилась» и счёт в сводке.
+    rows = [{"id": i} for i in "ab"]
+    pool = practice.Pool(rows)
+    assert pool.seen("a", 4, 4) is None  # далась сразу — это не рост
+    assert pool.seen("b", 2, 4) is None
+    pool.report()
+    assert pool.seen("b", 4, 4) == "🎓 научилась: b — было 2/4, стало 4/4, показ 2"
+    assert "научилась с повторов 1, за эту порцию 1" in pool.report()
+    assert "научилась с повторов 1, за эту порцию 0" in pool.report()
+
+
 def test_resumed_watcher_does_not_repeat_the_log(monkeypatch):
     # Given слежку перехватил новый job, When первый опрос, Then в Телеграм идёт хвост, а не весь лог.
     told = []

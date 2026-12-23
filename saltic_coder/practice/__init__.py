@@ -59,11 +59,18 @@ class Pool:
         self.rows = {r["id"]: r for r in rows}
         self.new = [r["id"] for r in sorted(rows, key=lambda r: (r.get("step", 1), self.rng.random()))]
         self.last, self.looks = {}, collections.Counter()
+        self.learned, self.told = [], 0  # раньше не давались, теперь 4 из 4; сколько уже в сводке
 
     def seen(self, task_id, solved, n):
+        """Записать показ. Задача раньше не давалась, а теперь решена всеми попытками — вернуть строку об этом."""
         if task_id in self.rows and n:
+            was = self.last.get(task_id)
             self.last[task_id] = solved / n
             self.looks[task_id] += 1
+            if was is not None and was < 1 and solved == n:
+                self.learned.append(task_id)
+                return f"🎓 научилась: {task_id} — было {was * n:.0f}/{n}, стало {n}/{n}, показ {self.looks[task_id]}"
+        return None
 
     def split(self):
         always = [i for i, x in self.last.items() if x == 1]
@@ -84,9 +91,11 @@ class Pool:
     def report(self):
         always, never, mixed = self.split()
         left = len(self.rows) - len(self.last)
+        new, self.told = len(self.learned) - self.told, len(self.learned)
         return (
             f"стажировка: всегда решает {len(always)}, иногда {len(mixed)}, "
-            f"никогда {len(never)}, ещё не видела {left}"
+            f"никогда {len(never)}, ещё не видела {left} · "
+            f"научилась с повторов {len(self.learned)}, за эту порцию {new}"
         )
 
     def save(self, path):

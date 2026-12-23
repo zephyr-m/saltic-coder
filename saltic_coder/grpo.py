@@ -123,13 +123,17 @@ class Judge:
         solved = sum(r == REWARD_SOLVED for r in rewards)
         built = sum(r > 0 for r in rewards)
         ids = sorted(set(task_id or []))
-        for i in ids if self.pool else []:
+        each, news = {}, []
+        for i in ids:
             mine = [r == REWARD_SOLVED for r, t in zip(rewards, task_id, strict=True) if t == i]
-            self.pool.seen(i, sum(mine), len(mine))
+            each[i] = f"{i} {sum(mine)}/{len(mine)}"
+            news.append(self.pool.seen(i, sum(mine), len(mine)) if self.pool else None)
         self.log(
-            f"  {f'{self.where} · ' if self.where else ''}⚖ судья · партия {self.step} · задачи {', '.join(ids)} · "
+            f"  {f'{self.where} · ' if self.where else ''}⚖ судья · партия {self.step} · задачи {', '.join(each.values())} · "
             f"решено {solved}/{len(rewards)} · собралось {built}/{len(rewards)}"
         )
+        for line in filter(None, news):
+            self.log(f"  {f'{self.where} · ' if self.where else ''}{line}")
         return rewards
 
 
