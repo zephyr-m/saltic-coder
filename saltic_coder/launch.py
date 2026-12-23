@@ -46,22 +46,26 @@ CONTINUE_COLLECT = "--sample 400 --programs-repeat 3"
 CONTINUE_TRAIN = "--skip-bench-before --lr 1e-4"
 
 
+RAW = re.compile(r'^\{"stream_name":.*?"data":"')  # длинную строку Kaggle отдаёт обрезанным JSON
 CARET = re.compile(r"\^([@-_])")  # байты 0x80–0x9F Kaggle печатает «шапкой»: 0x88 → «^H»
 
 
 def unmangle(text):
     """Поток `kaggle kernels logs --follow` читает UTF-8 как latin-1 («шаг» → «Ñ^HÐ°Ð³»), а управляющие
     байты 0x80–0x9F печатает как ^X. Возвращаем байты как были и читаем UTF-8 построчно;
-    строка не разобралась — оставляем как есть."""
+    строка не разобралась — оставляем как есть. Длинная приходит обрезанным JSON: берём из него текст,
+    половину буквы на обрыве выбрасываем."""
     fixed = []
     for line in text.split("\n"):
+        cut = RAW.match(line)
+        line = line[cut.end() :] if cut else line  # noqa: PLW2901
         raw = (
             CARET.sub(lambda m: chr(0x40 + ord(m.group(1))), line)
             if "Ð" in line or "Ñ" in line or "â" in line
             else line
         )
         try:
-            fixed.append(raw.encode("latin-1").decode("utf-8"))
+            fixed.append(raw.encode("latin-1").decode("utf-8", errors="ignore" if cut else "strict"))
         except (UnicodeEncodeError, UnicodeDecodeError):
             fixed.append(line)
     return "\n".join(fixed)
@@ -76,13 +80,13 @@ class Progress:
     а задачу читают когда угодно. Одна задача на прогон, один комментарий, правится раз в EVERY с.
     Нет GITHUB_TOKEN (запуск с машины) — молчит. Сбой GitHub прогон не роняет."""
 
-    def __init__(self, title, env=os.environ):
+    def __init__(self, title, env=os.environ, resume=False):
         self.title, self.env = title, env
         self.token, self.repo = env.get("GITHUB_TOKEN"), env.get("GITHUB_REPOSITORY")
         self.issue = self.comment = None
         self.last = 0.0
-        self.start, self.message = time.time(), None  # живое сообщение в Телеграме (ZEP-193)
-        self.stage = 0
+        self.message = None  # живое сообщение в Телеграме (ZEP-193)
+        self.stage, self.resume = 0, resume
         self.shown, self.packed = 0, time.time()  # сколько строк лога уже ушло пачками и когда
         if self.token and self.repo:
             run = (
@@ -154,7 +158,7 @@ class Progress:
         if stage and int(stage.group(1)) > self.stage:  # лог перечитывается с начала — назад не идём
             self.stage = int(stage.group(1))
             self.event(f"▶️ этап {stage.group(1)}/{stage.group(2)}: {stage.group(3)}")
-        text = brief.render(self.title, status, log, (time.time() - self.start) / 60)
+        text = brief.render(self.title, status, log)
         if self.message:
             bot("editMessageText", {"message_id": self.message, "text": text}, self.env)
         else:
@@ -164,13 +168,16 @@ class Progress:
     def pour(self, log, flush=False):
         """Лог Kaggle — в Телеграм пачками, тихо и без чужих ошибок. Поток лога после обрыва идёт с начала:
         пока строк меньше, чем уже показано, — ждём."""
-        fresh = brief.ours(log)[self.shown :]
+        ours = brief.ours(log)
+        if self.resume and ours:  # слежку перехватили на ходу: старое уже в Телеграме
+            self.shown, self.resume = max(0, len(ours) - TAIL), False
+        fresh = ours[self.shown :]
         full = sum(len(x) + 1 for x in fresh) >= 3500
         if not fresh or not (flush or full or time.time() - self.packed >= PACK):
             return
         self.shown, self.packed = self.shown + len(fresh), time.time()
         for pack in brief.packs(fresh):
-            self.event(pack)
+            self.event(f"{brief.head(log)}\n{pack}")
 
     def event(self, text):
         """Событие прогона — своим тихим сообщением; живое переезжает под него, чтобы быть последним."""
@@ -440,7 +447,7 @@ def main(argv=None):
         kid = (
             f"{kaggle_run.USER}/{SLUG}/{a.attach}"  # без версии Kaggle берёт последнюю — она может быть не та
         )
-        progress = Progress(f"saltic-coder: слежу за версией {a.attach} на Kaggle, {when}")
+        progress = Progress(f"saltic-coder: слежу за версией {a.attach} на Kaggle, {when}", resume=True)
     else:
         work = a.out / "kernel"
         shutil.rmtree(work, ignore_errors=True)
@@ -544,7 +551,7 @@ def guarded(argv=None):
     try:
         main(argv)
     except BaseException as e:
-        if not REPORTED:
+        if not REPORTED and not isinstance(e, KeyboardInterrupt):  # слежку остановили руками — не поломка
             telegram(f"❌ saltic-coder: прогон упал до итога ({type(e).__name__})")
         raise
 

@@ -66,15 +66,14 @@ class StepLog(TrainerCallback):
 
     LABELS = (("loss", "loss"), ("grad_norm", "сила шага"), ("learning_rate", "шаг обучения"))
 
-    def __init__(self):
-        self.start = time.time()
+    def __init__(self, where="этап 5/6", what=""):
+        self.where, self.what = where, what  # where считает долю на каждой строке заново
         self.best = None
 
     def on_log(self, args, state, control, logs=None, **_kwargs):  # подпись TrainerCallback
         logs = logs or {}
         done, total = state.global_step, state.max_steps or 1
-        left = (time.time() - self.start) / max(done, 1) * (total - done) / 60
-        head = f"шаг {done}/{total} ({done / total:.0%}) · осталось ~{left:.0f} мин"
+        head = f"{self.where}{self.what} · шаг {done}/{total} ({done / total:.0%})"
         if "eval_loss" in logs:
             now = logs["eval_loss"]
             trend = (
@@ -174,13 +173,13 @@ def train(model, tokenizer, ds, a):
     return trainer.train(resume_from_checkpoint=bool(resumed))
 
 
-def replay(model, tokenizer, ds_train, a, chunk=0):
+def replay(model, tokenizer, ds_train, a, chunk=0, where="этап 5/6 · разминка"):
     """Повтор старого (ZEP-162): несколько шагов обычного обучения на готовых примерах между порциями
     самообучения, чтобы модель не уплывала с того, что уже умела. Каждый раз — другие примеры."""
     n = a.replay_steps * BATCH * ACCUM
     part = ds_train.shuffle(seed=3407 + chunk).select(range(min(n, len(ds_train))))
     note(
-        f"повтор старого: {a.replay_steps} шагов на {len(part)} готовых примерах, шаг обучения {a.replay_lr}"
+        f"{where} · повтор старого: {a.replay_steps} шагов на {len(part)} готовых примерах, шаг обучения {a.replay_lr}"
     )
     trainer = SFTTrainer(
         model=model,
@@ -202,7 +201,7 @@ def replay(model, tokenizer, ds_train, a, chunk=0):
             report_to="none",
             disable_tqdm=True,
         ),
-        callbacks=[StepLog()],
+        callbacks=[StepLog(where, " · повтор старого")],
     )
     trainer.remove_callback(PrinterCallback)
     trainer = train_on_responses_only(trainer, instruction_part=USER_TURN, response_part=MODEL_TURN)
@@ -317,8 +316,8 @@ def main(argv=None):
                 f"против забывания: каждые {a.replay_every:g} мин — повтор на готовых примерах ({len(old)} всего)"
             )
 
-            def again(chunk):
-                return replay(model, tokenizer, old, a, chunk)
+            def again(chunk, where):
+                return replay(model, tokenizer, old, a, chunk, where)
 
         if a.practice:
             from saltic_coder import collect, practice  # noqa: PLC0415
@@ -361,7 +360,7 @@ def main(argv=None):
     model.save_pretrained(a.out / "lora")
     tokenizer.save_pretrained(a.out / "lora")
     shutil.copy(a.data / "stats.json", a.out / "data_stats.json")
-    note("адаптер LoRA сохранён; собираю GGUF — это llama.cpp, займёт минут 10")
+    note("этап 6/6 · бенч закончен, адаптер LoRA сохранён; собираю файл модели GGUF (llama.cpp)")
     # Экспорт пишет 16-битную копию, потом GGUF — ~21 ГБ разом, а в /kaggle/working
     # их 19 (прогон версии 2 упал на этом). Собираем на временном диске, в вывод — только итоговый файл.
     shutil.rmtree(a.out / "checkpoints", ignore_errors=True)  # обучение кончилось, место нужнее

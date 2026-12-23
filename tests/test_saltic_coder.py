@@ -527,15 +527,44 @@ GRPO_LOG = """▶ обучение: дальше — 6 этапов
 """
 
 
-def test_brief_shows_share_of_whole_stage():
-    # Given вторая порция из восьми, When сводка, Then процент — от всех 150 мин, а не от порции.
-    text = brief.render("прогон", "running", GRPO_LOG, 95, now=0)
-    assert "этап 5/6: самообучение с компилятором" in text
-    assert "20%" in text and "порция 2/8, шаг 34" in text and "~120 мин" in text
-    assert "решено 75%, собралось 100%" in text and "1 ч 35 мин, обновлено в 05:00" in text
-    replay = brief.render("прогон", "running", GRPO_LOG.split("  · порция 2/8", maxsplit=1)[0], 30)
-    assert "порция 1/8, повторяет старое" in replay and "13%" in replay
-    assert "очереди" in brief.render("прогон", "queued", "", 1)
+def test_brief_shows_whole_path():
+    # Given вторая порция, When живое сообщение, Then весь путь списком и доля всего этапа, а не порции.
+    text = brief.render("прогон", "running", GRPO_LOG, now=0)
+    assert "✅ 4. задачи" in text and "▶️ 5. обучение" in text and "⬜ 6. бенч и файл модели" in text
+    assert "23%" in text and "порция 2, пройдено 50%" in text and text.endswith("обновлено в 05:00")
+    assert "решено 75%, собралось 100%" in text and "осталось" not in text
+    assert "порция 1, повторяет старое" in brief.head(GRPO_LOG.split("  · порция 2/8", maxsplit=1)[0])
+    assert "очереди" in brief.render("прогон", "queued", "")
+    assert brief.head("▶ сбор данных\n") == "📍 подготовка: сбор данных"
+
+
+def test_brief_reads_new_lines_and_bench():
+    # Given строки, где доля уже написана, и бенч этапа 6, When сводка, Then место в прогоне верное.
+    start = GRPO_LOG.split("  · порция 1", maxsplit=1)[0]
+    log = start + "  этап 5/6: 31% · порция 4: 70% · шаг 44 · награда 0.5\n"
+    assert brief.head(log) == "📍 этап 5/6: обучение, 31% этапа · порция 4, пройдено 70%"
+    assert "повторяет старое" in brief.head(
+        log + "  этап 5/6: 36% · порция 4: 100% · повтор старого · шаг 5/15\n"
+    )
+    assert "порция 5, пройдено 0%" in brief.head(
+        log + "  · повтор старого\n  · этап 5/6: 37% · порция 5: 0% · начинаю порцию на 20 мин\n"
+    )
+    assert "⏭ 2. бенч до обучения — пропущен" in brief.render("x", "", "бенч до обучения — пропуск\n" + log)
+    log += "ЭТАП 6/6 · бенч после и сохранение  (с начала 300 мин)\n"
+    old = "✓ gcd   pass 3/4  компиляция 4/4\n"
+    log += old + "бенч 2/50 · ✗ hello   pass 0/4  компиляция 4/4\n"
+    assert "4% этапа · бенч: задача 2/50, решено 1" in brief.head(log)
+    assert "собирает файл модели" in brief.head(log + "  · бенч закончен, адаптер LoRA сохранён; собираю\n")
+    assert launch.unmangle('{"stream_name":"stdout","time":1.5,"data":"  Ð¿Ð¾Ð²Ñ^BÐ¾Ñ^@ Ñ^AÑ') == "  повтор с"
+
+
+def test_resumed_watcher_does_not_repeat_the_log(monkeypatch):
+    # Given слежку перехватил новый job, When первый опрос, Then в Телеграм идёт хвост, а не весь лог.
+    told = []
+    monkeypatch.setattr(launch, "telegram", lambda text, *a, **k: told.append(text))
+    progress = launch.Progress("прогон", env={}, resume=True)
+    progress.pour("".join(f"  шаг {i} · награда 1\n" for i in range(500)), flush=True)
+    assert len(told) == 1 and "шаг 460 " in told[0] and "шаг 459 " not in told[0]
 
 
 def test_log_goes_to_telegram_in_packs(monkeypatch):
@@ -548,10 +577,10 @@ def test_log_goes_to_telegram_in_packs(monkeypatch):
     assert told == []  # рано: ни размера, ни времени
     progress.pour(log, flush=True)
     progress.pour(log, flush=True)
-    assert told == ["  шаг 1 · награда 1\n  ⚖ судья · партия 1"]
+    assert told == ["📍 подготовка\n  шаг 1 · награда 1\n  ⚖ судья · партия 1"]
     progress.pour("  шаг 1 · награда 1\n", flush=True)  # поток начался заново
     progress.pour(json.dumps([{"data": log}, {"data": "  шаг 2 · награда 1\n"}]), flush=True)
-    assert told[1:] == ["  шаг 2 · награда 1"]
+    assert told[1:] == ["📍 подготовка\n  шаг 2 · награда 1"]
     assert [len(p) for p in brief.packs(["а" * 300] * 30)] == [3611, 3611, 1805]
 
 

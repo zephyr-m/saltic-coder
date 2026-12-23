@@ -79,14 +79,32 @@ def practice_dataset(rows):
     )
 
 
+class Where:
+    """Где мы сейчас — для каждой строки лога: доля всего этапа и доля порции. Сколько порций выйдет,
+    заранее не известно (повтор старого тоже ест время этапа), поэтому итог порций не обещаем."""
+
+    def __init__(self, minutes):
+        self.start, self.total = time.time(), minutes * 60
+        self.portion, self.begun, self.size = 0, self.start, self.total
+
+    def next(self, minutes):
+        self.portion, self.begun, self.size = self.portion + 1, time.time(), minutes * 60
+
+    def __str__(self):
+        now = time.time()
+        stage, part = (min(1, (now - t) / n) for t, n in ((self.start, self.total), (self.begun, self.size)))
+        return f"этап 5/6: {stage:.0%} · порция {self.portion}: {part:.0%}"
+
+
 class Judge:
     """Награда GRPO: собрать и запустить каждое решение; счётчики шага — в лог."""
 
     __name__ = "saltic_compiler"  # trl подписывает награду именем функции
 
-    def __init__(self, compiler, saltic_home, log=print, pool=None):
+    def __init__(self, compiler, saltic_home, log=print, pool=None, where=None):
         self.compiler, self.saltic_home, self.log = compiler, saltic_home, log
         self.pool = pool  # стажировка: сюда счёт по задачам для фильтра (ZEP-196)
+        self.where = where
         self.step = 0
 
     def score(self, text, expected, workdir, tests=""):
@@ -109,7 +127,7 @@ class Judge:
             mine = [r == REWARD_SOLVED for r, t in zip(rewards, task_id, strict=True) if t == i]
             self.pool.seen(i, sum(mine), len(mine))
         self.log(
-            f"  ⚖ судья · партия {self.step} · задачи {', '.join(ids)} · "
+            f"  {f'{self.where} · ' if self.where else ''}⚖ судья · партия {self.step} · задачи {', '.join(ids)} · "
             f"решено {solved}/{len(rewards)} · собралось {built}/{len(rewards)}"
         )
         return rewards
@@ -126,22 +144,21 @@ class Clock(TrainerCallback):
         ("learning_rate", "шаг обучения"),
     )
 
-    def __init__(self, minutes):
+    def __init__(self, minutes, where):
         self.end = time.time() + minutes * 60
-        self.start = time.time()
+        self.where = where
 
     def on_step_end(self, args, state, control, **_kwargs):  # подпись TrainerCallback
         if time.time() > self.end:
-            print("  ⏱ время самообучения вышло — останавливаюсь и сохраняю", flush=True)
+            print(f"  ⏱ {self.where} · порция закончена", flush=True)
             control.should_training_stop = True
         return control
 
     def on_log(self, args, state, control, logs=None, **_kwargs):  # подпись TrainerCallback
         logs = logs or {}
-        left = max(0.0, (self.end - time.time()) / 60)
         parts = [f"{name} {logs[key]:.4g}" for key, name in self.LABELS if key in logs]
         if parts:
-            print(f"  шаг {state.global_step} · осталось ~{left:.0f} мин · " + " · ".join(parts), flush=True)
+            print(f"  {self.where} · шаг {state.global_step} · " + " · ".join(parts), flush=True)
 
 
 def config(a, out):
@@ -203,14 +220,17 @@ def run(model, tokenizer, a, note=print, replay=None):
     end = time.time() + a.grpo_minutes * 60
     plan = chunks(a.grpo_minutes, getattr(a, "replay_every", 0) if replay else 0)
     if len(plan) > 1:
-        note(f"порций самообучения: {len(plan)} по ~{plan[0]:g} мин, между ними повтор старого")
-    judge, stats = Judge(a.compiler, a.saltic_home, pool=pool), None
+        note(
+            f"порции самообучения по {plan[0]:g} мин, между ними повтор старого; сколько успеет за время этапа"
+        )
+    where = Where(a.grpo_minutes)
+    judge, stats = Judge(a.compiler, a.saltic_home, pool=pool, where=where), None
     for i, minutes in enumerate(plan):
         left = (end - time.time()) / 60
         if left < 1:
             break
-        if len(plan) > 1:
-            note(f"порция {i + 1}/{len(plan)} самообучения: {min(minutes, left):.0f} мин")
+        where.next(min(minutes, left))
+        note(f"{where} · начинаю порцию на {min(minutes, left):.0f} мин")
         if pool:
             ds = practice_dataset(pool.pick(PORTION))
         trainer = GRPOTrainer(
@@ -219,7 +239,7 @@ def run(model, tokenizer, a, note=print, replay=None):
             reward_funcs=[judge],
             args=config(a, a.out / "grpo"),
             train_dataset=ds.shuffle(seed=3407 + i),
-            callbacks=[Clock(min(minutes, left))],
+            callbacks=[Clock(min(minutes, left), where)],
         )
         trainer.remove_callback(PrinterCallback)  # сырые словари — дубль строк Clock
         stats = trainer.train()
@@ -227,5 +247,5 @@ def run(model, tokenizer, a, note=print, replay=None):
             note(pool.report())
             pool.save(a.out / "practice.json")
         if replay and i < len(plan) - 1 and end - time.time() > 120:
-            replay(i)
+            replay(i, where)
     return stats

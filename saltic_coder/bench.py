@@ -120,7 +120,8 @@ def run(generate, compiler, *, saltic_home=None, n=1, k=1, rung=None, report=Non
     """generate(prompt, n) -> список из n ответов модели. → (сводка, строки по задачам)."""
     rows = []
     with tempfile.TemporaryDirectory() as tmp:
-        for t in load_tasks(tasks, rung=rung):
+        todo = load_tasks(tasks, rung=rung)
+        for i, t in enumerate(todo, 1):
             answers = generate(prompt(t), n)
             results = [
                 judge(extract_code(a), t["expected_stdout"], compiler, tmp, saltic_home) for a in answers
@@ -128,7 +129,7 @@ def run(generate, compiler, *, saltic_home=None, n=1, k=1, rung=None, report=Non
             row = _row(t, answers, results, k)
             rows.append(row)
             log(
-                f"{'✓' if row['passed'] else '✗'} {t['id']:<20} pass {row['passed']}/{row['n']}  "
+                f"бенч {i}/{len(todo)} · {'✓' if row['passed'] else '✗'} {t['id']:<20} pass {row['passed']}/{row['n']}  "
                 f"компиляция {row['compiled']}/{row['n']}  согласие {row['agreement']:.2f}"
             )
     total = len(rows) or 1
