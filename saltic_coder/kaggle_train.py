@@ -6,7 +6,9 @@ saltic_coder (архивом) и параметры вписываются в к
 """
 
 import base64
+import hashlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -18,6 +20,7 @@ TRAIN_ARGS = os.environ.get("SALTIC_CODER_ARGS", "")  # доп. аргумент
 COLLECT_ARGS = os.environ.get("SALTIC_CODER_COLLECT", "")  # доп. аргументы saltic_coder.collect
 # доучивание (ZEP-152): launch подключает адаптер прошлого прогона набором данных Kaggle
 FROM_LORA = os.environ.get("SALTIC_CODER_LORA", "")
+LORA_SHA = os.environ.get("SALTIC_CODER_LORA_SHA", "")
 LANG = ("saltic", "saltic-soft", "saltic-registry")  # язык и весь код на нём
 TEMP, WORK = Path("/kaggle/temp"), Path("/kaggle/working")
 
@@ -46,7 +49,11 @@ def find_lora():
     hits = sorted(Path("/kaggle/input").rglob("adapter_config.json"))
     if not hits:
         raise SystemExit("адаптер для доучивания не подключён: в /kaggle/input нет adapter_config.json")
-    print(f"  · адаптер: {hits[0].parent}", flush=True)
+    got = hashlib.sha256((hits[0].parent / "adapter_model.safetensors").read_bytes()).hexdigest()
+    rank = json.loads(hits[0].read_text(encoding="utf-8")).get("r")
+    print(f"  · адаптер: {hits[0].parent}, ранг {rank}, sha256 {got[:12]}", flush=True)
+    if LORA_SHA and got != LORA_SHA:
+        raise SystemExit(f"подключён не тот адаптер: ждали sha256 {LORA_SHA[:12]}, пришёл {got[:12]}")
     return hits[0].parent
 
 

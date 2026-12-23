@@ -246,6 +246,7 @@ def test_upload_lora_takes_only_adapter(tmp_path, monkeypatch):
         lora = tmp_path / "lora-upload" / "output" / "out" / "lora"
         lora.mkdir(parents=True)
         (lora / "adapter_config.json").write_text("{}", encoding="utf-8")
+        (lora / "adapter_model.safetensors").write_bytes(b"w")
         return ""
 
     def fake_run(cmd, **_kw):
@@ -254,12 +255,17 @@ def test_upload_lora_takes_only_adapter(tmp_path, monkeypatch):
 
     monkeypatch.setattr(launch.kaggle_run, "_kaggle", fake_kaggle)
     monkeypatch.setattr(launch.subprocess, "run", fake_run)
-    assert launch.upload_lora("2", tmp_path / "lora-upload") == launch.DATASET
+    # набор — свой у каждой версии: общий отдавал ноутбуку адаптер прошлого прогона (ZEP-162)
+    sha = launch.hashlib.sha256(b"w").hexdigest()
+    assert launch.upload_lora("2", tmp_path / "lora-upload") == (f"{launch.DATASET}-v2", sha)
     assert calls[0][:2] == ("kernels", "output") and "zephyrmuldash/saltic-coder/2" in calls[0]
     assert calls[0][-2:] == ("--file-pattern", "lora/")
     data = tmp_path / "lora-upload" / "dataset"
     assert (data / "adapter_config.json").exists()
-    assert json.loads((data / "dataset-metadata.json").read_text(encoding="utf-8"))["id"] == launch.DATASET
+    assert (
+        json.loads((data / "dataset-metadata.json").read_text(encoding="utf-8"))["id"]
+        == f"{launch.DATASET}-v2"
+    )
     assert any(c[:3] == ("kaggle", "datasets", "create") for c in calls)
 
 
@@ -482,3 +488,18 @@ def test_grpo_chunks_for_replay():
     assert grpo.chunks(150, 20) == [20, 20, 20, 20, 20, 20, 20, 10]
     assert grpo.chunks(150, 0) == [150]
     assert grpo.chunks(10, 20) == [10]
+
+
+def test_notebook_refuses_wrong_adapter(tmp_path):
+    # Given подключён не тот адаптер, When ноутбук его ищет, Then прогон падает сразу, а не учит чужое.
+    src = (launch.ROOT / "saltic_coder" / "kaggle_train.py").read_text(encoding="utf-8")
+    nb = {}
+    exec(src.removesuffix("main()\n"), nb)  # ноутбук запускает main() при импорте — берём только функции
+    (tmp_path / "adapter_config.json").write_text('{"r": 16}', encoding="utf-8")
+    (tmp_path / "adapter_model.safetensors").write_bytes(b"old")
+    nb["Path"] = lambda _p: tmp_path
+    nb["LORA_SHA"] = launch.hashlib.sha256(b"old").hexdigest()
+    assert nb["find_lora"]() == tmp_path
+    nb["LORA_SHA"] = launch.hashlib.sha256(b"new").hexdigest()
+    with pytest.raises(SystemExit, match="не тот адаптер"):
+        nb["find_lora"]()

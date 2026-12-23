@@ -14,6 +14,7 @@ Kaggle DATASET и подключается к ноутбуку; данные —
 
 import argparse
 import base64
+import hashlib
 import io
 import json
 import os
@@ -177,15 +178,16 @@ def package():
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def kernel(work, train_args="", collect_args="", lora=None):
+def kernel(work, train_args="", collect_args="", lora=None, lora_sha=""):
     """Папка ноутбука: kaggle_train.py с вписанными пакетом и аргументами, метаданные с GPU.
-    lora — набор данных Kaggle с адаптером для доучивания."""
+    lora — набор данных Kaggle с адаптером для доучивания, lora_sha — sha256 его весов: ноутбук сверит."""
     work.mkdir(parents=True, exist_ok=True)
     code = (ROOT / "saltic_coder" / "kaggle_train.py").read_text(encoding="utf-8")
     code = code.replace('os.environ.get("SALTIC_CODER_PACKAGE", "")', repr(package()))
     code = code.replace('os.environ.get("SALTIC_CODER_ARGS", "")', repr(train_args))
     code = code.replace('os.environ.get("SALTIC_CODER_COLLECT", "")', repr(collect_args))
     code = code.replace('os.environ.get("SALTIC_CODER_LORA", "")', repr(lora or ""))
+    code = code.replace('os.environ.get("SALTIC_CODER_LORA_SHA", "")', repr(lora_sha))
     (work / "kaggle_train.py").write_text(code, encoding="utf-8")
     meta = {
         "id": f"{kaggle_run.USER}/{SLUG}",
@@ -205,8 +207,11 @@ def kernel(work, train_args="", collect_args="", lora=None):
 
 
 def upload_lora(version, work):
-    """Адаптер из вывода версии N → набор данных DATASET (новый или его новая версия). Качаем
+    """Адаптер из вывода версии N → свой набор данных этой версии, DATASET-vN; возвращает (набор, sha256
+    весов). Один общий набор нельзя: после новой загрузки Kaggle отвечает ready про прошлую версию, и
+    ноутбук берёт чужой адаптер — так v0.4 выучилась от v0.3 вместо ранга 64 (ZEP-162). Качаем
     только lora/: в выводе бывают гигабайты GGUF, раннеру GitHub они ни к чему."""
+    dataset = f"{DATASET}-v{version}"
     got = work / "output"
     kid = f"{kaggle_run.USER}/{SLUG}/{version}"
     kaggle_run._kaggle("kernels", "output", kid, "-p", str(got), "--file-pattern", "lora/")
@@ -215,28 +220,30 @@ def upload_lora(version, work):
         kaggle_run._note("error", f"в выводе {kid} нет адаптера (lora/adapter_config.json)")
         sys.exit(1)
     data = work / "dataset"
+    sha = hashlib.sha256((configs[0].parent / "adapter_model.safetensors").read_bytes()).hexdigest()
     shutil.copytree(configs[0].parent, data)
-    meta = {"title": f"{SLUG} lora", "id": DATASET, "licenses": [{"name": "CC0-1.0"}]}
+    meta = {"title": f"{SLUG} lora v{version}", "id": dataset, "licenses": [{"name": "CC0-1.0"}]}
     (data / "dataset-metadata.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     size = sum(f.stat().st_size for f in data.iterdir()) / 2**20
-    print(f"адаптер версии {version}: {size:.0f} МБ → набор данных {DATASET}", flush=True)
+    print(f"адаптер версии {version}: {size:.0f} МБ → набор данных {dataset}", flush=True)
     made = subprocess.run(
         ["kaggle", "datasets", "create", "-p", str(data), "-q"], capture_output=True, text=True, check=False
     )
-    if made.returncode:  # набор уже есть — новая версия
+    if (
+        made.returncode
+    ):  # набор этой версии уже есть: вывод версии не меняется, берём его (sha сверит ноутбук)
         print(made.stdout.strip(), made.stderr.strip(), flush=True)
-        kaggle_run._kaggle("datasets", "version", "-p", str(data), "-m", f"адаптер версии {version}", "-q")
     # пока Kaggle разбирает загрузку, ноутбук набор не видит
     end = time.time() + 1800
     while time.time() < end:
         status = subprocess.run(
-            ["kaggle", "datasets", "status", DATASET], capture_output=True, text=True, check=False
+            ["kaggle", "datasets", "status", dataset], capture_output=True, text=True, check=False
         )
         print(f"набор данных: {status.stdout.strip()}", flush=True)
         if "ready" in status.stdout:
-            return DATASET
+            return dataset, sha
         time.sleep(30)
-    kaggle_run._note("error", f"набор данных {DATASET} не готов за 30 мин")
+    kaggle_run._note("error", f"набор данных {dataset} не готов за 30 мин")
     sys.exit(1)
 
 
@@ -341,12 +348,12 @@ def main(argv=None):
     else:
         work = a.out / "kernel"
         shutil.rmtree(work, ignore_errors=True)
-        lora, collect_args, train_args = None, a.collect_args, a.train_args
+        lora, sha, collect_args, train_args = None, "", a.collect_args, a.train_args
         if a.from_version:
-            lora = upload_lora(a.from_version, a.out / "lora-upload")
+            lora, sha = upload_lora(a.from_version, a.out / "lora-upload")
             collect_args = f"{CONTINUE_COLLECT} {a.collect_args}".strip()
             train_args = f"{CONTINUE_TRAIN} {a.train_args}".strip()
-        kid = kernel(work, train_args, collect_args, lora)
+        kid = kernel(work, train_args, collect_args, lora, sha)
         what = f"доучивание версии {a.from_version}" if a.from_version else "обучение"
         if "--export-only" in a.train_args:
             what = f"сборка GGUF из версии {a.from_version}"
