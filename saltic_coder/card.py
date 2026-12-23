@@ -71,6 +71,99 @@ def row(version, what, s):
     return f"| v{version} | {what} | {solved} | {passed} | {pct(s['compile_rate'])} |"
 
 
+MODEL = "saltic-coder-gemma4-e2b-v"
+LINKS = "https://huggingface.co/Zephyr-M/saltic-coder"
+BENCH = re.compile(r"^bench/v(.+)\.json$")  # бенч каждой версии лежит на Hugging Face рядом с моделью
+
+
+def order(version):
+    """Порядок версий: 0.4 < 0.4-r64-sft < 0.5 < 0.10."""
+    number, _, branch = version.partition("-")
+    return [int(x) for x in number.split(".")], branch
+
+
+def _auto(text, name, body):
+    """Подменить содержимое между метками <!-- auto:name --> и <!-- /auto:name -->; меток нет — не трогаем."""
+    return re.sub(
+        rf"(<!-- auto:{name} -->\n).*?(<!-- /auto:{name} -->)",
+        lambda m: m[1] + body + "\n" + m[2],
+        text,
+        flags=re.DOTALL,
+    )
+
+
+def slim(bench):
+    """Бенч для публикации: только счёт по задачам, без ответов модели."""
+    keys = ("id", "rung", "n", "compiled", "passed")
+    return {"tasks": [{k: t[k] for k in keys if k in t} for t in bench["tasks"]]}
+
+
+def _names(tasks):
+    return ", ".join(f"`{t['id'].split('-', 1)[1]}`" for t in tasks) or "таких нет"
+
+
+def compare(new, old, benches):
+    """Сравнение версии new с прошлой old по общим задачам бенча: сводка, что лучше, что хуже."""
+    a, b = ({t["id"]: t for t in benches[v]["tasks"]} for v in (new, old))
+    both = [i for i in a if i in b]
+    line = lambda d: (  # noqa: E731
+        sum(d[i]["passed"] > 0 for i in both),
+        round(100 * sum(d[i]["passed"] for i in both) / sum(d[i]["n"] for i in both)),
+    )
+    (s1, p1), (s0, p0) = line(a), line(b)
+    moved = lambda sign: ", ".join(  # noqa: E731
+        f"`{i.split('-', 1)[1]}` {b[i]['passed']} → {a[i]['passed']}"
+        for i in both
+        if (a[i]["passed"] - b[i]["passed"]) * sign > 0
+    )
+    return "\n".join(
+        [
+            f"**v{new} против v{old}**, общих задач {len(both)}: решено {s1} (было {s0}), pass@1 {p1} % (было {p0} %).",
+            "",
+            f"- Лучше (удачных попыток из 4): {moved(1) or 'ничего'}.",
+            f"- Хуже: {moved(-1) or 'ничего'}.",
+        ]
+    )
+
+
+def refresh(text, benches):
+    """Автоматические части карточки (ZEP-199) — от самой новой версии с бенчем: имя модели и файлов, команды
+    запуска, метаданные, сравнение с прошлой версией, нерешённое. benches: версия → bench_after.json."""
+    if not benches:
+        return text
+    versions = sorted(benches, key=order)
+    new, bench = versions[-1], benches[versions[-1]]
+    v = r"\d[\w.-]*?"
+    text = re.sub(rf"{MODEL}{v}(\.BF16\.gguf|-lora/)", rf"{MODEL}{new}\1", text)
+    text = re.sub(rf"(  - name: {MODEL}).+", rf"\g<1>{new}", text)
+    first = [t for t in bench["tasks"] if t.get("rung", 1) == 1]
+    tries = sum(t["n"] for t in first)
+    for metric, value in (
+        ("pass@1", sum(t["passed"] for t in first) / tries),
+        ("pass@4", sum(t["passed"] > 0 for t in first) / len(first)),
+        ("compile_rate", sum(t["compiled"] for t in first) / tries),
+    ):
+        text = re.sub(rf"(type: {metric}\n\s+value: ).+", rf"\g<1>{100 * value:.1f}", text)
+    text = _auto(text, "chart", f"![v{new}]({LINKS}/resolve/main/charts/{MODEL}{new}.png)")
+    if len(versions) > 1:
+        text = _auto(text, "compare", compare(new, versions[-2], benches))
+    lines = []
+    for rung in sorted({t.get("rung", 1) for t in bench["tasks"]}):
+        part = [t for t in bench["tasks"] if t.get("rung", 1) == rung]
+        zero = [t for t in part if not t["passed"]]
+        share = round(100 * sum(t["passed"] for t in part) / sum(t["n"] for t in part))
+        lines.append(
+            f"- **Ступень {rung}:** решено {len(part) - len(zero)} из {len(part)}, pass@1 {share} %. "
+            f"Не решает: {_names(zero)}."
+        )
+    text = _auto(text, "unsolved", "\n".join([f"v{new}:", "", *lines]))
+    past = [_version(r) for r in rows(text)]
+    past = [p for p in past if re.match(r"v\d", p) and p not in (f"v{new}", "v0.1")]  # у v0.1 тега нет
+    return _auto(
+        text, "tags", "Прошлые версии — в тегах: " + ", ".join(f"[{p}]({LINKS}/tree/{p})" for p in past) + "."
+    )
+
+
 def expected(name, train_args):
     """Что обязано лечь в main после прогона: форматы GGUF (по умолчанию BF16), у обучения ещё адаптер."""
     m = re.search(r"--quant\s+(\S+)", train_args)

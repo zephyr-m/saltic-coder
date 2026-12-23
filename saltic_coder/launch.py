@@ -324,6 +324,14 @@ def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=()):
     repo = f"{api.whoami()['name']}/{HF_REPO}"
     api.create_repo(repo, private=True, exist_ok=True)
     ops = [CommitOperationAdd(path_in_repo=hub_path(f, name), path_or_fileobj=f) for f in files]
+    bench = next(iter(sorted(out.rglob("bench_after.json"))), None) if tag and card_row else None
+    if bench:
+        score = out / f"bench-{tag}.json"
+        score.write_text(
+            json.dumps(card.slim(json.loads(bench.read_text(encoding="utf-8")))), encoding="utf-8"
+        )
+        bench = score
+        ops.append(CommitOperationAdd(path_in_repo=f"bench/{tag}.json", path_or_fileobj=bench))
     if card_row:
         try:
             old = Path(api.hf_hub_download(repo, "README.md")).read_text(encoding="utf-8")
@@ -331,6 +339,15 @@ def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=()):
             print(f"Hugging Face: карточку не прочитать ({e}) — строку версии не пишу", flush=True)
         else:
             new = card.upsert(old, card_row)
+            if bench:  # имя файла, команды, цифры и сравнение с прошлой версией (ZEP-199)
+                from saltic_coder import hub  # noqa: PLC0415
+
+                try:
+                    here = {f"bench/{tag}.json": bench}
+                    seen = {*api.list_repo_files(repo), *here}
+                    new = card.refresh(new, hub.benches(api, repo, seen, here))
+                except Exception as e:  # модель важнее карточки
+                    kaggle_run._note("warning", f"карточка обновлена только таблицей версий: {e}")
             if new != old:
                 ops.append(CommitOperationAdd(path_in_repo="README.md", path_or_fileobj=new.encode("utf-8")))
                 print(f"Hugging Face: в карточку, таблица «Версии»: {card_row}", flush=True)

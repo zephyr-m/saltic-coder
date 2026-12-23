@@ -9,6 +9,7 @@
 """
 
 import argparse
+import json
 import os
 import re
 from pathlib import Path
@@ -27,6 +28,16 @@ def moves(files, renames, dirs):
     for old, new in dirs:
         out += [(f, new + f[len(old) :]) for f in files if f.startswith(old + "/")]
     return out
+
+
+def benches(api, repo, files, local=None):
+    """Бенчи версий с Hugging Face (bench/vX.json): версия → содержимое. local — путь в модели → файл здесь."""
+    local = local or {}
+    return {
+        m.group(1): json.loads(Path(local.get(f) or api.hf_hub_download(repo, f)).read_text(encoding="utf-8"))
+        for f in files
+        if (m := card.BENCH.match(f))
+    }
 
 
 OURS = re.compile(r"^saltic-coder-gemma4-e2b-v([^/]+?)(-lora/.+|\.[A-Za-z0-9_]+\.gguf)$")
@@ -107,6 +118,8 @@ def main(argv=None):
         text = CARD.read_text(encoding="utf-8")
         if "README.md" in files:
             text = card.keep(text, Path(api.hf_hub_download(repo, "README.md")).read_text(encoding="utf-8"))
+        local = {r: p for p, r in (x.split("=", 1) for x in a.upload)}
+        text = card.refresh(text, benches(api, repo, [*files, *local], local))
         ops.append(CommitOperationAdd(path_in_repo="README.md", path_or_fileobj=text.encode("utf-8")))
     for old, new in pairs:
         print(f"{old} → {new}", flush=True)

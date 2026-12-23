@@ -8,11 +8,12 @@ import base64
 import io
 import json
 import tarfile
+from pathlib import Path
 from unittest import mock
 
 import pytest
 
-from saltic_coder import bench, brief, collect, launch, tell
+from saltic_coder import bench, brief, card, collect, launch, tell
 
 FILE = """-- wallet — кошелёк: копит сумму.
 
@@ -440,6 +441,8 @@ def test_hub_moves_tag_writes_row_and_checks_files(tmp_path, monkeypatch):
     api.list_repo_files.return_value = ["m.Q8_0.gguf"]
     monkeypatch.setattr(hf, "HfApi", lambda token: api)
     (tmp_path / "m.Q8_0.gguf").write_bytes(b"q")
+    score = {"tasks": [{**bench_of(gcd=1)["tasks"][0], "first_answer": "секрет"}]}
+    (tmp_path / "bench_after.json").write_text(json.dumps(score), encoding="utf-8")
     _, lost = launch.to_hub(
         tmp_path,
         "v",
@@ -453,7 +456,35 @@ def test_hub_moves_tag_writes_row_and_checks_files(tmp_path, monkeypatch):
     api.create_tag.assert_called_once_with("Z/saltic-coder", tag="v0.4-r64-sft")
     ops = api.create_commit.call_args.kwargs["operations"]
     assert any(o.path_in_repo == "README.md" for o in ops)
+    sent = next(o for o in ops if o.path_in_repo == "bench/v0.4-r64-sft.json")
+    assert "секрет" not in Path(sent.path_or_fileobj).read_text(encoding="utf-8")
     assert lost == ["m.BF16.gguf"]
+
+
+def bench_of(**passed):
+    tasks = [{"id": f"r1-{k}", "rung": 1, "n": 4, "compiled": 4, "passed": v} for k, v in passed.items()]
+    return {"tasks": tasks}
+
+
+def test_card_refreshes_itself_for_new_version():
+    # Given бенчи трёх версий, When refresh, Then карточка — о новой, сравнение — с ближайшей прошлой,
+    # остальной текст цел, повтор ничего не меняет.
+    text = (Path(card.__file__).parent / "MODEL_CARD.md").read_text(encoding="utf-8")
+    text = card.upsert(text, card.row("0.6", "авто", SUMMARY))
+    all_ = {
+        "0.4": bench_of(gcd=4),
+        "0.6": bench_of(gcd=1, join=4, enum=0),
+        "0.5": bench_of(gcd=3, join=2, enum=0),
+    }
+    got = card.refresh(text, all_)
+    assert "v0.6.BF16.gguf -ngl" in got and "v0.5.BF16.gguf" not in got and "v0.6-lora/`" in got
+    assert "  - name: saltic-coder-gemma4-e2b-v0.6\n" in got and "value: 41.7" in got
+    assert "**v0.6 против v0.5**, общих задач 3: решено 2 (было 2), pass@1 42 % (было 42 %)" in got
+    assert "`join` 2 → 4" in got and "Хуже: `gcd` 3 → 1" in got and "Не решает: `enum`" in got
+    assert "/tree/v0.5)" in got and "/tree/v0.6)" not in got
+    assert "charts/saltic-coder-gemma4-e2b-v0.4.png" in got  # старые графики и текст не тронуты
+    assert card.refresh(got, all_) == got
+    assert card.refresh(text, {}) == text
 
 
 def test_main_keeps_only_newest_version():
