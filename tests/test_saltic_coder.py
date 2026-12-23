@@ -650,6 +650,10 @@ def test_telegram_keeps_one_message_with_picture(monkeypatch, tmp_path):
         ("editMessageCaption", False),
         ("editMessageMedia", True),
     ]
+    progress("complete", BOARD_LOG + two + step + three, force=True)
+    calls.clear()
+    progress.event("выложена")  # итоговую картинку событие не удаляет
+    assert calls == [("sendMessage", False)]
 
 
 def test_photo_goes_as_multipart(tmp_path):

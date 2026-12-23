@@ -138,6 +138,8 @@ class Progress:
             log = unmangle(live.read_text(encoding="utf-8", errors="replace"))
         log = brief.plain(log)
         self.tell(status, log)
+        if force:  # итоговая картинка остаётся в чате: следующие события её не убирают
+            self.message = None
         if not self.issue or (not force and time.time() - self.last < EVERY):
             return
         self.last = time.time()
