@@ -243,7 +243,7 @@ def main(argv=None):
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--save-steps", type=int, default=100)
     ap.add_argument("--bench-n", type=int, default=4)
-    ap.add_argument("--quant", default="q4_k_m", help="кванты GGUF через запятую: q4_k_m,q8_0")
+    ap.add_argument("--quant", default="bf16", help="форматы GGUF через запятую: bf16,q8_0,q4_k_m")
     ap.add_argument("--from-lora", type=Path, help="папка готового адаптера: доучиваем его, а не новый")
     ap.add_argument("--skip-bench-before", action="store_true", help="бенч «до» уже есть у прошлого прогона")
     ap.add_argument(
@@ -280,7 +280,7 @@ def main(argv=None):
     note(f"занято памяти видеокарты: {torch.cuda.memory_allocated() / 2**30:.1f} ГБ")
 
     if a.export_only:
-        stage(6, "только сборка GGUF", "адаптер уже обучен — склеиваем его с моделью и жмём в 4 бита")
+        stage(6, "только сборка GGUF", "адаптер уже обучен — склеиваем его с моделью и пишем в GGUF")
         export_gguf(model, tokenizer, a)
         return
 
@@ -333,13 +333,13 @@ def main(argv=None):
     (a.out / "train_stats.json").write_text(json.dumps(stats.metrics, indent=2), encoding="utf-8")
     note(f"итог обучения: {json.dumps(stats.metrics)}")
 
-    stage(6, "бенч после и сохранение", "сравнить с этапом 2 и выгрузить модель для дома (GGUF, 4 бита)")
+    stage(6, "бенч после и сохранение", "сравнить с этапом 2 и выгрузить модель: адаптер и GGUF без сжатия")
     bench(make_generate(model, tokenizer), a.compiler, report=a.out / "bench_after.json", **judge)
     model.save_pretrained(a.out / "lora")
     tokenizer.save_pretrained(a.out / "lora")
     shutil.copy(a.data / "stats.json", a.out / "data_stats.json")
     note("адаптер LoRA сохранён; собираю GGUF — это llama.cpp, займёт минут 10")
-    # Экспорт пишет 16-битную копию, f16 GGUF и только потом q4 — ~21 ГБ разом, а в /kaggle/working
+    # Экспорт пишет 16-битную копию, потом GGUF — ~21 ГБ разом, а в /kaggle/working
     # их 19 (прогон версии 2 упал на этом). Собираем на временном диске, в вывод — только итоговый файл.
     shutil.rmtree(a.out / "checkpoints", ignore_errors=True)  # обучение кончилось, место нужнее
     export_gguf(model, tokenizer, a)

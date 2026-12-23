@@ -68,11 +68,10 @@ def row(version, what, s):
 
 
 def expected(name, train_args):
-    """Что обязано лечь в main после прогона: у экспорта — заказанные кванты, у обучения — адаптер и Q4."""
+    """Что обязано лечь в main после прогона: форматы GGUF (по умолчанию BF16), у обучения ещё адаптер."""
     m = re.search(r"--quant\s+(\S+)", train_args)
-    if "--export-only" in train_args:
-        return [f"{name}.{q.upper()}.gguf" for q in (m.group(1) if m else "q4_k_m").split(",")]
-    return [f"{name}-lora/adapter_model.safetensors", f"{name}.Q4_K_M.gguf"]
+    models = [f"{name}.{q.upper()}.gguf" for q in (m.group(1) if m else "bf16").split(",")]
+    return models if "--export-only" in train_args else [f"{name}-lora/adapter_model.safetensors", *models]
 
 
 def missing(files, want):

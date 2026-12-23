@@ -1,7 +1,7 @@
 # saltic_coder (ZEP-151)
 
 Маленькая локальная модель, которая пишет на Saltic. База — Gemma 4 E2B, дообучение QLoRA через
-Unsloth на Kaggle, дома — GGUF `Q4_K_M` под 4 ГБ видеопамяти. Родился в Maggot (ZEP-151, ZEP-152),
+Unsloth на Kaggle, дома — GGUF в BF16. Родился в Maggot (ZEP-151, ZEP-152),
 21.12.2026 переехал сюда вместе с историей.
 
 Главное правило: **модель врёт, компилятор нет**. Компилятор Saltic судит бенч.
@@ -11,7 +11,7 @@ Unsloth на Kaggle, дома — GGUF `Q4_K_M` под 4 ГБ видеопамя
 **Actions → saltic-coder → Run workflow.** Ноутбук `zephyrmuldash/saltic-coder` на Kaggle
 (T4) получает пакет `saltic_coder` архивом внутри себя (репозиторий приватный), клонирует язык, проверяет бенч на эталонах, собирает данные, прогоняет бенч на
 чистой модели, обучает, прогоняет бенч ещё раз и сохраняет модель. Сводки бенча до и после —
-аннотациями в прогоне и в артефакте `saltic-coder-out`. Модель (`*.Q4_K_M.gguf`, `lora/`) — в
+аннотациями в прогоне и в артефакте `saltic-coder-out`. Модель (`*.BF16.gguf`, `lora/`) — в
 Hugging Face `<пользователь HF_TOKEN>/saltic-coder` (приватный, коммит на прогон) и в выводе Kaggle.
 
 **Только GGUF** из готового адаптера, без обучения: `from_version` — версия с адаптером,
@@ -37,11 +37,11 @@ Kaggle, чей `out/lora/` берём. Адаптер уходит наборо�
 ## Дома
 
 ```bash
-llama-server -m saltic-coder.Q4_K_M.gguf -ngl 99 -c 4096 --port 8080   # не влезло — слои уйдут в ОЗУ
+llama-server -m saltic-coder.BF16.gguf -ngl 99 -c 4096 --port 8080   # не влезло — слои уйдут в ОЗУ
 python -m saltic_coder.bench --url http://localhost:8080/v1 --compiler "$(tools/install_saltic.sh)" --n 4 --k 4
 ```
 
-Ollama: `Modelfile` из одной строки `FROM ./saltic-coder.Q4_K_M.gguf`, затем `ollama create saltic-coder -f Modelfile`.
+Ollama: `Modelfile` из одной строки `FROM ./saltic-coder.BF16.gguf`, затем `ollama create saltic-coder -f Modelfile`.
 
 ## Данные — `collect.py`
 

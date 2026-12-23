@@ -396,7 +396,7 @@ def test_missing_files_after_upload():
     export = card.expected(name, "--export-only --quant q8_0,bf16")
     assert card.missing([f"{name}.Q8_0.gguf"], export) == [f"{name}.BF16.gguf"]
     train = card.expected(name, "--grpo-minutes 150")
-    assert card.missing([f"{name}.Q4_K_M.gguf", f"{name}-lora/adapter_model.safetensors"], train) == []
+    assert card.missing([f"{name}.BF16.gguf", f"{name}-lora/adapter_model.safetensors"], train) == []
 
 
 def test_hub_tags_then_deletes_prefix(monkeypatch):
