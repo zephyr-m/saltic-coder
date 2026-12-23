@@ -3,3 +3,4 @@ __pycache__/
 *.gguf
 saltic-coder-out/
 runs/
+saltic_coder/practice/state.json

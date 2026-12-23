@@ -791,3 +791,38 @@ def test_harness_brings_its_own_io():
     assert practice.program("-- идея\n\nskill f(a) {\n}\n", tests).startswith("-- идея\n\nuse io\n\nskill f")
     assert practice.program("use core.str\n\nskill f(a) {\n}\n", tests).startswith("use io\nuse core.str\n")
     assert practice.program("use io\n\nskill f(a) {\n}\n", tests).count("use io") == 1
+
+
+def test_pool_continues_from_past_run():
+    # Given счёт прошлого прогона, When pick, Then сначала «иногда», потом невиданные, нули в конце, выученное — нет.
+    rows = [{"id": i, "step": 1} for i in "abcd"]
+    state = {
+        "a": {"share": 1.0, "looks": 1},
+        "b": {"share": 0.0, "looks": 1},
+        "c": {"share": 0.5, "looks": 2},
+    }
+    pool = practice.Pool(rows, state=state | {"нет такой": {"share": 0, "looks": 1}})
+    assert [r["id"] for r in pool.pick(9)] == ["c", "d", "b"]
+    assert "всегда решает 1, иногда 1, никогда 1, ещё не видела 1" in pool.report()
+
+
+def test_probe_tasks_are_never_trained_on():
+    ready, tasks = practice.load()
+    probe, rest = practice.split_probe(tasks)
+    assert len(probe) == 60 and len(rest) == len(tasks) - 60
+    assert not {r["id"] for r in probe} & {r["id"] for r in [*ready, *rest]}
+
+
+def test_probe_result_goes_to_telegram_once(monkeypatch, tmp_path):
+    told = []
+    monkeypatch.setattr(launch, "telegram", lambda text, *a, **k: told.append(text))
+    progress = launch.Progress("прогон", env={}, name="Saltic Coder v9")
+    line = (
+        "  замер · до эталонов: решает 3 из 60 незнакомых задач, удачных попыток 5 из 240, код собрался в 9\n"
+    )
+    progress("running", line)
+    progress("running", line)
+    assert len(told) == 1 and "замер до эталонов: решает 3 из 60" in told[0]
+    steps = {"до": {"a": [0, 4, 4], "b": [1, 4, 4]}, "после": {"a": [2, 4, 4], "b": [1, 4, 4]}}
+    (tmp_path / "probe.json").write_text(json.dumps(steps), encoding="utf-8")
+    assert "1 → 2 из 2" in launch.transfer(tmp_path) and launch.transfer(tmp_path / "нет") == ""

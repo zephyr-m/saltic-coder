@@ -209,9 +209,15 @@ def chunks(total, every):
 def run(model, tokenizer, a, note=print, replay=None):
     """Самообучение порциями; между порциями replay(номер) — повтор старого (ZEP-162).
     Время повтора входит в общий бюджет --grpo-minutes."""
-    pool = practice.Pool(practice.load()[1]) if getattr(a, "practice", False) else None
-    if pool:
+    pool = None
+    if getattr(a, "practice", False):
+        pool = practice.Pool(practice.split_probe(practice.load()[1])[1], state=practice.past())
         total = len(pool.rows)
+        note(
+            f"счёт прошлого прогона: {pool.report().removeprefix('стажировка: ')}"
+            if pool.last
+            else "счёта прошлого прогона нет: всё с начала"
+        )
         note("стажировка: условие по-русски, тесты скрыты; сначала лёгкие, выученное больше не даём")
     else:
         ds = tasks_dataset()

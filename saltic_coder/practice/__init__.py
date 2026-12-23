@@ -63,15 +63,31 @@ def examples(rows):
     return [(prompt(r), r["solution"]) for r in rows] + [(r["prompt"], r["solution"]) for r in ready]
 
 
+def split_probe(tasks):
+    """(задачи замера, остальные). Замер (ZEP-307): 60 задач, которых v0.6 не решила ни разу; на них не учим
+    никогда, поэтому рост на них — перенос приёмов, а не заученные ответы."""
+    ids = set(json.loads((HERE / "probe.json").read_text(encoding="utf-8")))
+    return [r for r in tasks if r["id"] in ids], [r for r in tasks if r["id"] not in ids]
+
+
+def past():
+    """Счёт прошлого прогона (launch кладёт его practice.json сюда): продолжаем с того же места."""
+    state = HERE / "state.json"
+    return json.loads(state.read_text(encoding="utf-8")) if state.is_file() else {}
+
+
 class Pool:
     """Какие задачи давать дальше (ZEP-196). Решена всеми попытками — выучена, больше не даём. Ни одной —
     откладываем до конца. Решена частью попыток — есть с чем сравнивать, даём снова. Новые — от лёгких."""
 
-    def __init__(self, rows, seed=3407):
+    def __init__(self, rows, seed=3407, state=None):
         self.rng = random.Random(seed)
         self.rows = {r["id"]: r for r in rows}
         self.new = [r["id"] for r in sorted(rows, key=lambda r: (r.get("step", 1), self.rng.random()))]
         self.last, self.looks = {}, collections.Counter()
+        for i, was in (state or {}).items():
+            if i in self.rows:
+                self.last[i], self.looks[i] = was["share"], was["looks"]
         self.learned, self.told = [], 0  # раньше не давались, теперь 4 из 4; сколько уже в сводке
 
     def seen(self, task_id, solved, n):

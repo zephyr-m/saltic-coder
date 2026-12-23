@@ -22,11 +22,12 @@ import argparse
 import json
 import math
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
 import torch
-from datasets import Dataset, load_dataset
+from datasets import Dataset, concatenate_datasets, load_dataset
 from transformers import TrainerCallback
 from transformers.trainer_callback import PrinterCallback
 from trl import SFTConfig, SFTTrainer
@@ -173,13 +174,14 @@ def train(model, tokenizer, ds, a):
     return trainer.train(resume_from_checkpoint=bool(resumed))
 
 
-def replay(model, tokenizer, ds_train, a, chunk=0, where="этап 5/6 · разминка"):
+def replay(model, tokenizer, ds_train, a, chunk=0, where="этап 5/6 · разминка", steps=None):
     """Повтор старого (ZEP-162): несколько шагов обычного обучения на готовых примерах между порциями
     самообучения, чтобы модель не уплывала с того, что уже умела. Каждый раз — другие примеры."""
-    n = a.replay_steps * BATCH * ACCUM
+    steps = steps or a.replay_steps
+    n = steps * BATCH * ACCUM
     part = ds_train.shuffle(seed=3407 + chunk).select(range(min(n, len(ds_train))))
     note(
-        f"{where} · повтор старого: {a.replay_steps} шагов на {len(part)} готовых примерах, шаг обучения {a.replay_lr}"
+        f"{where} · повтор старого: {steps} шагов на {len(part)} готовых примерах, шаг обучения {a.replay_lr}"
     )
     trainer = SFTTrainer(
         model=model,
@@ -190,7 +192,7 @@ def replay(model, tokenizer, ds_train, a, chunk=0, where="этап 5/6 · раз
             max_length=a.max_seq,
             per_device_train_batch_size=BATCH,
             gradient_accumulation_steps=ACCUM,
-            max_steps=a.replay_steps,
+            max_steps=steps,
             learning_rate=a.replay_lr,
             lr_scheduler_type="constant",
             optim="adamw_8bit",
@@ -206,6 +208,40 @@ def replay(model, tokenizer, ds_train, a, chunk=0, where="этап 5/6 · раз
     trainer.remove_callback(PrinterCallback)
     trainer = train_on_responses_only(trainer, instruction_part=USER_TURN, response_part=MODEL_TURN)
     return trainer.train()
+
+
+def probe(model, tokenizer, a, name):
+    """Замер переноса (ZEP-307): 60 нерешённых задач, на которых не учим. Сбой замера обучение не роняет."""
+    from saltic_coder import grpo, practice  # noqa: PLC0415
+
+    try:
+        tasks, _ = practice.split_probe(practice.load()[1])
+        judge, generate = (
+            grpo.Judge(a.compiler, a.saltic_home),
+            make_generate(model, tokenizer, max_new_tokens=512),
+        )
+        rows = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, t in enumerate(tasks, 1):
+                answers = generate(grpo.bench.prompt({"prompt": practice.prompt(t)}), 4)
+                got = [judge.score(x, practice.expected(t), tmp, practice.harness(t)) for x in answers]
+                rows[t["id"]] = [sum(g == grpo.REWARD_SOLVED for g in got), sum(g > 0 for g in got), len(got)]
+                if i % 10 == 0:
+                    note(f"идёт замер «{name}»: задача {i} из {len(tasks)}")
+        solved, ok, built, total = (
+            sum(r[0] > 0 for r in rows.values()),
+            *(sum(r[k] for r in rows.values()) for k in range(3)),
+        )
+        print(
+            f"  замер · {name}: решает {solved} из {len(rows)} незнакомых задач, "
+            f"удачных попыток {ok} из {total}, код собрался в {built}",
+            flush=True,
+        )
+        path = a.out / "probe.json"
+        past = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        path.write_text(json.dumps(past | {name: rows}, ensure_ascii=False), encoding="utf-8")
+    except Exception as e:  # замер — не обучение
+        note(f"замер «{name}» не удался: {type(e).__name__} {e}")
 
 
 def new_lora(model, r):
@@ -323,7 +359,7 @@ def main(argv=None):
             from saltic_coder import collect, practice  # noqa: PLC0415
 
             ready = practice.examples(practice.load()[0])
-            note(f"разминка: {len(ready)} готовых ответов — формат стажировки и новые функции языка")
+            note(f"разминка: {len(ready)} готовых ответов: эталоны для нерешённых задач и формат стажировки")
             rows = [
                 {
                     "messages": [
@@ -333,14 +369,16 @@ def main(argv=None):
                 }
                 for p, s in ready
             ]
-            replay(
-                model,
-                tokenizer,
-                Dataset.from_list([{"text": to_text(tokenizer, r["messages"])} for r in rows]),
-                a,
-            )
+            fresh = Dataset.from_list([{"text": to_text(tokenizer, r["messages"])} for r in rows])
+            probe(model, tokenizer, a, "до эталонов")
+            replay(model, tokenizer, fresh, a, steps=max(a.replay_steps, 4 * len(fresh) // (BATCH * ACCUM)))
+            probe(model, tokenizer, a, "после эталонов")
+            if a.replay_every:  # эталоны повторяем вместе со старым
+                old = concatenate_datasets([old, fresh])
 
         stats = grpo.run(model, tokenizer, a, note, replay=again)
+        if a.practice:
+            probe(model, tokenizer, a, "после самообучения")
     else:
         stage(4, "данные", "пары «задача → код на Saltic» из твоих репозиториев, в шаблоне чата модели")
         ds = dataset(tokenizer, a.data)

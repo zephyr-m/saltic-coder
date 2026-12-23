@@ -72,6 +72,7 @@ def unmangle(text):
     return "\n".join(fixed)
 
 
+MEASURE = re.compile(r"замер · (.+?): (решает .+)")  # строки train.probe
 RETRY = (0, 5, 20, 60)  # с перед попытками отправить в Телеграм: сеть раннера моргает
 REPORTED = []  # итог прогона уже ушёл в Телеграм
 
@@ -86,6 +87,7 @@ class Progress:
         self.token, self.repo = env.get("GITHUB_TOKEN"), env.get("GITHUB_REPOSITORY")
         self.issue = self.comment = None
         self.last = 0.0
+        self.measured = set()  # какие замеры переноса уже ушли
         self.log, self.sent = "", 0  # последний лог и сколько порций уже показано в Телеграме
         if self.token and self.repo:
             run = (
@@ -156,6 +158,10 @@ class Progress:
     def tell(self):
         """Закончилась порция — новая картинка в Телеграм, без звука. Старые не правим и не удаляем:
         по ним видно, как росли кривые (ZEP-201)."""
+        for name, result in MEASURE.findall(self.log):
+            if name not in self.measured:
+                self.measured.add(name)
+                self.event(f"🔬 {self.name}\nзамер {name}: {result}")
         done = max(dashboard.portions(self.log), default=0)
         if done > self.sent:
             stage, share, _ = brief.position(self.log)
@@ -290,6 +296,13 @@ def upload_lora(version, work):
     got = work / "output"
     kid = f"{kaggle_run.USER}/{SLUG}/{version}"
     kaggle_run._kaggle("kernels", "output", kid, "-p", str(got), "--file-pattern", "lora/")
+    # счёт стажировки прошлого прогона: какие задачи уже решает, каких не видела (ZEP-307)
+    subprocess.run(
+        ["kaggle", "kernels", "output", kid, "-p", str(got), "--file-pattern", "practice.json"], check=False
+    )
+    for state in sorted(got.rglob("practice.json"))[:1]:
+        shutil.copy(state, ROOT / "saltic_coder" / "practice" / "state.json")
+        print("счёт стажировки прошлой версии взят: продолжаем с того же места", flush=True)
     configs = sorted(got.rglob("adapter_config.json"))
     if not configs:
         kaggle_run._note("error", f"в выводе {kid} нет адаптера (lora/adapter_config.json)")
@@ -448,6 +461,16 @@ def summary(out):
     return found
 
 
+def transfer(out):
+    """Перенос: сколько из 60 задач замера решала до обучения и после каждого шага — строкой для итога."""
+    found = next(iter(sorted(out.rglob("probe.json"))), None)
+    if not found:
+        return ""
+    steps = json.loads(found.read_text(encoding="utf-8"))
+    ways = " → ".join(str(sum(ok > 0 for ok, *_ in rows.values())) for rows in steps.values())
+    return f"\nнезнакомые задачи, которых не решала: {ways} из {len(next(iter(steps.values()), {}))}"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--train-args", default="", help="доп. аргументы saltic_coder.train, например --epochs 2")
@@ -570,7 +593,7 @@ def main(argv=None):
         if repo
         else "в Hugging Face не выгружено"
     )
-    progress.close(ok=True, text=f"{bench}\n{where}")
+    progress.close(ok=True, text=f"{bench}{transfer(a.out)}\n{where}")
 
 
 def guarded(argv=None):
