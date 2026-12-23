@@ -12,7 +12,7 @@ from unittest import mock
 
 import pytest
 
-from saltic_coder import bench, brief, collect, launch
+from saltic_coder import bench, brief, collect, launch, tell
 
 FILE = """-- wallet — кошелёк: копит сумму.
 
@@ -496,9 +496,36 @@ def test_progress_edits_one_telegram_message(monkeypatch):
     progress = launch.Progress("прогон", env={"TELEGRAM_BOT_TOKEN": "T", "TELEGRAM_CHAT_ID": "42"})
     progress("running", GRPO_LOG)
     progress("running", GRPO_LOG)
-    assert [r.full_url.rsplit("/", 1)[1] for r in sent] == ["sendMessage", "editMessageText"]
-    assert json.loads(sent[0].data)["disable_notification"] is True
-    assert json.loads(sent[1].data)["message_id"] == 7
+    # первым — событие «этап», за ним живое сообщение и его правка
+    assert [r.full_url.rsplit("/", 1)[1] for r in sent] == ["sendMessage", "sendMessage", "editMessageText"]
+    assert "этап 5/6" in json.loads(sent[0].data)["text"]
+    assert all(json.loads(r.data).get("disable_notification", True) for r in sent)
+    assert json.loads(sent[2].data)["message_id"] == 7
+    progress.event("☁️ ушло")  # событие: живое сообщение убираем, следующее встанет под ним
+    assert [r.full_url.rsplit("/", 1)[1] for r in sent[3:]] == ["sendMessage", "deleteMessage"]
+    assert progress.message is None
+
+
+def test_tell_describes_push_and_red_ci():
+    # Given события GitHub, When текст, Then пуш — списком коммитов, зелёный CI — молчим, красный — пишем.
+    push = {"ref": "refs/heads/main", "compare": "url", "commits": [{"message": "Правка\n\nтело"}]}
+    assert tell.describe("push", push) == "⬆️ GitHub, ветка main:\n• Правка\nurl"
+    assert tell.describe("push", {**push, "commits": []}) is None
+    run = {"name": "ci", "conclusion": "success", "head_branch": "main", "html_url": "url"}
+    assert tell.describe("workflow_run", {"workflow_run": run}) is None
+    assert "❌" in tell.describe("workflow_run", {"workflow_run": {**run, "conclusion": "failure"}})
+    assert "🤗" in tell.describe("workflow_run", {"workflow_run": {**run, "name": "hub"}})
+
+
+def test_crash_before_result_is_told(monkeypatch):
+    # Given прогон упал до итога, When guarded, Then в Телеграм уходит ❌, а ошибка не глотается.
+    told = []
+    monkeypatch.setattr(launch, "REPORTED", [])
+    monkeypatch.setattr(launch, "telegram", lambda text, *a, **k: told.append(text))
+    monkeypatch.setattr(launch, "main", mock.Mock(side_effect=SystemExit(1)))
+    with pytest.raises(SystemExit):
+        launch.guarded([])
+    assert told[0].startswith("❌")
 
 
 def test_telegram_sends_result_or_stays_silent(monkeypatch):

@@ -66,6 +66,9 @@ def unmangle(text):
     return "\n".join(fixed)
 
 
+REPORTED = []  # итог прогона уже ушёл в Телеграм
+
+
 class Progress:
     """Ход прогона в задаче GitHub (ZEP-151): журнал шага Actions виден только после конца шага,
     а задачу читают когда угодно. Одна задача на прогон, один комментарий, правится раз в EVERY с.
@@ -77,6 +80,7 @@ class Progress:
         self.issue = self.comment = None
         self.last = 0.0
         self.start, self.message = time.time(), None  # живое сообщение в Телеграме (ZEP-193)
+        self.stage = None
         if self.token and self.repo:
             run = (
                 f"{env.get('GITHUB_SERVER_URL', '')}/{self.repo}/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
@@ -125,7 +129,8 @@ class Progress:
         live = getattr(self, "live", None)
         if live and live.exists() and live.stat().st_size and not log.strip():
             log = unmangle(live.read_text(encoding="utf-8", errors="replace"))
-        self.tell(status, log)
+        if not force:  # последний вызов — после конца ноутбука, живое сообщение уже убрано
+            self.tell(status, log)
         if not self.issue or (not force and time.time() - self.last < EVERY):
             return
         self.last = time.time()
@@ -141,6 +146,10 @@ class Progress:
 
     def tell(self, status, log):
         """Живое сообщение в Телеграм: первое — без звука, дальше правится на каждом опросе (раз в минуту)."""
+        stage = brief.last(brief.STAGE, log.replace("\\n", "\n"))
+        if stage and stage.group(1, 3) != self.stage:
+            self.stage = stage.group(1, 3)
+            self.event(f"▶️ этап {stage.group(1)}/{stage.group(2)}: {stage.group(3)}")
         text = brief.render(self.title, status, log, (time.time() - self.start) / 60)
         if self.message:
             bot("editMessageText", {"message_id": self.message, "text": text}, self.env)
@@ -148,7 +157,15 @@ class Progress:
             sent = bot("sendMessage", {"text": text, "disable_notification": True}, self.env)
             self.message = sent and sent.get("result", {}).get("message_id")
 
+    def event(self, text):
+        """Событие прогона — своим тихим сообщением; живое переезжает под него, чтобы быть последним."""
+        telegram(text, self.env, silent=True)
+        if self.message:
+            bot("deleteMessage", {"message_id": self.message}, self.env)
+            self.message = None
+
     def close(self, ok, text=""):
+        REPORTED.append(ok)
         run = f"{self.env.get('GITHUB_SERVER_URL', '')}/{self.repo}/actions/runs/{self.env.get('GITHUB_RUN_ID', '')}"
         telegram(f"{'✅' if ok else '❌'} {self.title}\n{text}\n{run if self.repo else ''}".strip(), self.env)
         if self.issue:
@@ -176,11 +193,11 @@ def bot(method, body, env=os.environ):
         return None
 
 
-def telegram(text, env=os.environ):
-    """Итог прогона — отдельным сообщением, со звуком."""
-    sent = bot("sendMessage", {"text": text[:4000]}, env) is not None
+def telegram(text, env=os.environ, silent=False):
+    """Отдельное сообщение: итог — со звуком, события — тихо."""
+    sent = bot("sendMessage", {"text": text[:4000], "disable_notification": silent}, env) is not None
     if sent:
-        print("Телеграм: итог отправлен", flush=True)
+        print("Телеграм: отправлено", flush=True)
     return sent
 
 
@@ -367,8 +384,13 @@ def main(argv=None):
         work = a.out / "kernel"
         shutil.rmtree(work, ignore_errors=True)
         lora, sha, collect_args, train_args = None, "", a.collect_args, a.train_args
+        telegram(
+            f"🚀 GitHub: прогон запущен{f', модель v{a.model_version}' if a.model_version else ''}",
+            silent=True,
+        )
         if a.from_version:
             lora, sha = upload_lora(a.from_version, a.out / "lora-upload")
+            telegram(f"📦 GitHub → Kaggle: адаптер версии {a.from_version} загружен", silent=True)
             collect_args = f"{CONTINUE_COLLECT} {a.collect_args}".strip()
             train_args = f"{CONTINUE_TRAIN} {a.train_args}".strip()
         kid = kernel(work, train_args, collect_args, lora, sha)
@@ -382,9 +404,11 @@ def main(argv=None):
         version = (PUSHED.findall(pushed) or ["?"])[-1]
         if version != "?":  # без версии Kaggle смотрит на последнюю — её может запушить соседний прогон
             kid = f"{kid}/{version}"
+        progress.event(f"☁️ GitHub → Kaggle: ноутбук запущен, версия {version}")
     progress.follow(kid, a.out / "kaggle-live.log")
     status = kaggle_run._wait(kid, time.time() + a.hours * 3600, on_poll=progress)
     progress.stop()
+    progress.event(f"⬇️ Kaggle → GitHub: ноутбук закончил ({status.strip() or 'время вышло'}), забираю файлы")
     kaggle_run._kaggle("kernels", "output", kid, "-p", str(a.out))
     # лог ноутбука — в артефакт целиком, хвост — в аннотацию: ошибку видно без захода на Kaggle
     log = subprocess.run(["kaggle", "kernels", "logs", kid], capture_output=True, text=True, check=False)
@@ -426,6 +450,7 @@ def main(argv=None):
         progress.close(ok=False, text=f"{name}: на Hugging Face нет {', '.join(lost)}")
         sys.exit(1)
     if repo:
+        progress.event(f"🤗 GitHub → Hugging Face: {name} выложена, файлы проверены")
         kaggle_run._note("notice", f"модель на Hugging Face: https://huggingface.co/{repo}")
         if chart:  # в сводку прогона GitHub: картинка с Hugging Face
             print(
@@ -448,5 +473,15 @@ def main(argv=None):
     progress.close(ok=True, text=f"{name}\n{bench}\n{where}")
 
 
+def guarded(argv=None):
+    """main, но падение до итога тоже видно в Телеграме."""
+    try:
+        main(argv)
+    except BaseException as e:
+        if not REPORTED:
+            telegram(f"❌ saltic-coder: прогон упал до итога ({type(e).__name__})")
+        raise
+
+
 if __name__ == "__main__":
-    main()
+    guarded()
