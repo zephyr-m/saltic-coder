@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+HEADER = re.compile(r"(?:[ \t]*(?:--[^\n]*)?\n)*")
 PROGRAM = re.compile(r"^program\s*\(.*?^\}[ \t]*\n?", re.MULTILINE | re.DOTALL)
 
 
@@ -41,7 +42,14 @@ def harness(row):
 def program(code, tests):
     """Навык модели → целая программа со скрытыми тестами (tests — то, что вернул harness)."""
     code = PROGRAM.sub("", code)
-    return ("" if re.search(r"^use io\b", code, re.MULTILINE) else "use io\n\n") + code + tests
+    if not re.search(r"^use io\b", code, re.MULTILINE):  # печатает только проверка — навыку io не нужен
+        top = HEADER.match(code).end()  # комментарий разрешён только до кода, use ставим под ним
+        code = (
+            f"{code[:top]}use io\n{code[top:]}"
+            if code[top:].startswith("use ")
+            else f"{code[:top]}use io\n\n{code[top:]}"
+        )
+    return code + tests
 
 
 def examples(rows):

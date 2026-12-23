@@ -783,3 +783,11 @@ def test_long_run_hands_watch_to_next_job(monkeypatch):
     assert launch.watch_on("21", a, {"GITHUB_REPOSITORY": "z/s", "GITHUB_TOKEN": "T"})
     inputs = json.loads(sent[0].data)["inputs"]
     assert (inputs["attach"], inputs["model_version"], inputs["from_version"]) == ("21", "0.6", "19")
+
+
+def test_harness_brings_its_own_io():
+    # Given навык без use io, When судья собирает программу, Then io подключён под комментарием, а не над ним.
+    tests = "\nprogram() {\n}\n"
+    assert practice.program("-- идея\n\nskill f(a) {\n}\n", tests).startswith("-- идея\n\nuse io\n\nskill f")
+    assert practice.program("use core.str\n\nskill f(a) {\n}\n", tests).startswith("use io\nuse core.str\n")
+    assert practice.program("use io\n\nskill f(a) {\n}\n", tests).count("use io") == 1
