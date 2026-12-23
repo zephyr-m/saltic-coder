@@ -12,7 +12,7 @@ from unittest import mock
 
 import pytest
 
-from saltic_coder import bench, collect, launch
+from saltic_coder import bench, brief, collect, launch
 
 FILE = """-- wallet — кошелёк: копит сумму.
 
@@ -456,15 +456,55 @@ def test_hub_moves_tag_writes_row_and_checks_files(tmp_path, monkeypatch):
     assert lost == ["m.BF16.gguf"]
 
 
+def fake_bot(monkeypatch, sent):
+    def urlopen(req, timeout):
+        sent.append(req)
+        return io.BytesIO(b'{"ok": true, "result": {"message_id": 7}}')
+
+    monkeypatch.setattr(launch.urllib.request, "urlopen", urlopen)
+
+
+GRPO_LOG = """▶ обучение: дальше — 6 этапов
+ЭТАП 5/6 · самообучение с компилятором  (с начала 1.0 мин)
+  · время: 150 мин; бенч сюда не входит — он проверит итог честно
+  · порций самообучения: 8 по ~20 мин, между ними повтор старого
+  · порция 1/8 самообучения: 20 мин
+  шаг 60 · осталось ~0 мин · награда 1
+  · повтор старого: 15 шагов на 120 готовых примерах, шаг обучения 2e-05
+  шаг 5/15 (33%) · осталось ~2 мин · loss 0.1
+  · порция 2/8 самообучения: 20 мин
+  ⚖ судья · партия 61 · задачи a, b · решено 6/8 · собралось 8/8
+  шаг 34 · осталось ~10 мин · награда 0.8
+"""
+
+
+def test_brief_shows_share_of_whole_stage():
+    # Given вторая порция из восьми, When сводка, Then процент — от всех 150 мин, а не от порции.
+    text = brief.render("прогон", "running", GRPO_LOG, 95, now=0)
+    assert "этап 5/6: самообучение с компилятором" in text
+    assert "20%" in text and "порция 2/8, шаг 34" in text and "~120 мин" in text
+    assert "решено 75%, собралось 100%" in text and "1 ч 35 мин, обновлено в 05:00" in text
+    replay = brief.render("прогон", "running", GRPO_LOG.split("  · порция 2/8", maxsplit=1)[0], 30)
+    assert "порция 1/8, повторяет старое" in replay and "13%" in replay
+    assert "очереди" in brief.render("прогон", "queued", "", 1)
+
+
+def test_progress_edits_one_telegram_message(monkeypatch):
+    # Given бот задан, When два опроса, Then первое сообщение без звука, второе — правка его же.
+    sent = []
+    fake_bot(monkeypatch, sent)
+    progress = launch.Progress("прогон", env={"TELEGRAM_BOT_TOKEN": "T", "TELEGRAM_CHAT_ID": "42"})
+    progress("running", GRPO_LOG)
+    progress("running", GRPO_LOG)
+    assert [r.full_url.rsplit("/", 1)[1] for r in sent] == ["sendMessage", "editMessageText"]
+    assert json.loads(sent[0].data)["disable_notification"] is True
+    assert json.loads(sent[1].data)["message_id"] == 7
+
+
 def test_telegram_sends_result_or_stays_silent(monkeypatch):
     # Given бот и чат заданы, When прогон закрыт, Then итог уходит в sendMessage; без них — молчит.
     sent = []
-
-    class Resp:
-        def close(self):
-            pass
-
-    monkeypatch.setattr(launch.urllib.request, "urlopen", lambda req, timeout: sent.append(req) or Resp())
+    fake_bot(monkeypatch, sent)
     assert launch.telegram("итог", env={}) is False and not sent
     env = {"TELEGRAM_BOT_TOKEN": "T", "TELEGRAM_CHAT_ID": "42"}
     launch.Progress("прогон", env=env).close(ok=True, text="решено 11/14")

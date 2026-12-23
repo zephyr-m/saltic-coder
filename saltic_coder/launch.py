@@ -28,7 +28,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from saltic_coder import card, charts
+from saltic_coder import brief, card, charts
 from saltic_coder import kaggle as kaggle_run
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,6 +76,7 @@ class Progress:
         self.token, self.repo = env.get("GITHUB_TOKEN"), env.get("GITHUB_REPOSITORY")
         self.issue = self.comment = None
         self.last = 0.0
+        self.start, self.message = time.time(), None  # живое сообщение в Телеграме (ZEP-193)
         if self.token and self.repo:
             run = (
                 f"{env.get('GITHUB_SERVER_URL', '')}/{self.repo}/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
@@ -121,12 +122,13 @@ class Progress:
             and not any(d in status for d in kaggle_run.DONE)
         ):
             self.follow(self.kid, self.live)
-        if not self.issue or (not force and time.time() - self.last < EVERY):
-            return
-        self.last = time.time()
         live = getattr(self, "live", None)
         if live and live.exists() and live.stat().st_size and not log.strip():
             log = unmangle(live.read_text(encoding="utf-8", errors="replace"))
+        self.tell(status, log)
+        if not self.issue or (not force and time.time() - self.last < EVERY):
+            return
+        self.last = time.time()
         tail = "\n".join(log.strip().splitlines()[-TAIL:])[-60000:]
         body = {
             "body": f"**{status.strip() or '…'}** · {time.strftime('%H:%M UTC', time.gmtime())}\n\n```\n{tail}\n```"
@@ -137,6 +139,15 @@ class Progress:
             made = self._api("POST", f"issues/{self.issue}/comments", body)
             self.comment = made and made["id"]
 
+    def tell(self, status, log):
+        """Живое сообщение в Телеграм: первое — без звука, дальше правится на каждом опросе (раз в минуту)."""
+        text = brief.render(self.title, status, log, (time.time() - self.start) / 60)
+        if self.message:
+            bot("editMessageText", {"message_id": self.message, "text": text}, self.env)
+        else:
+            sent = bot("sendMessage", {"text": text, "disable_notification": True}, self.env)
+            self.message = sent and sent.get("result", {}).get("message_id")
+
     def close(self, ok, text=""):
         run = f"{self.env.get('GITHUB_SERVER_URL', '')}/{self.repo}/actions/runs/{self.env.get('GITHUB_RUN_ID', '')}"
         telegram(f"{'✅' if ok else '❌'} {self.title}\n{text}\n{run if self.repo else ''}".strip(), self.env)
@@ -145,25 +156,32 @@ class Progress:
             self._api("PATCH", f"issues/{self.issue}", {"state": "closed", "state_reason": reason})
 
 
-def telegram(text, env=os.environ):
-    """Итог прогона — в Телеграм своим ботом (ZEP-193). Нет TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID — молчит;
+def bot(method, body, env=os.environ):
+    """Метод Bot API своего бота (ZEP-193). Нет TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID — молчит;
     сбой Телеграма прогон не роняет."""
     token, chat = env.get("TELEGRAM_BOT_TOKEN"), env.get("TELEGRAM_CHAT_ID")
     if not token or not chat:
-        return False
-    body = json.dumps({"chat_id": chat, "text": text[:4000], "disable_web_page_preview": True}).encode()
+        return None
     req = urllib.request.Request(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        data=body,
+        f"https://api.telegram.org/bot{token}/{method}",
+        data=json.dumps({"chat_id": chat, "disable_web_page_preview": True, **body}).encode(),
         headers={"Content-Type": "application/json"},
     )
     try:
-        urllib.request.urlopen(req, timeout=20).close()
-    except (urllib.error.URLError, OSError) as e:
-        print(f"Телеграм: не отправилось ({type(e).__name__})", flush=True)  # токен в текст не попадает
-        return False
-    print("Телеграм: итог отправлен", flush=True)
-    return True
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.load(resp)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        code = getattr(e, "code", "")
+        print(f"Телеграм: {method} не прошёл ({type(e).__name__} {code})", flush=True)  # токен не печатаем
+        return None
+
+
+def telegram(text, env=os.environ):
+    """Итог прогона — отдельным сообщением, со звуком."""
+    sent = bot("sendMessage", {"text": text[:4000]}, env) is not None
+    if sent:
+        print("Телеграм: итог отправлен", flush=True)
+    return sent
 
 
 def package():
