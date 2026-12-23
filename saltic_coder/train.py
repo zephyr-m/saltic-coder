@@ -175,6 +175,41 @@ def train(model, tokenizer, ds, a):
     return trainer.train(resume_from_checkpoint=bool(resumed))
 
 
+def replay(model, tokenizer, ds_train, a, chunk=0):
+    """Повтор старого (ZEP-162): несколько шагов обычного обучения на готовых примерах между порциями
+    самообучения, чтобы модель не уплывала с того, что уже умела. Каждый раз — другие примеры."""
+    n = a.replay_steps * BATCH * ACCUM
+    part = ds_train.shuffle(seed=3407 + chunk).select(range(min(n, len(ds_train))))
+    note(
+        f"повтор старого: {a.replay_steps} шагов на {len(part)} готовых примерах, шаг обучения {a.replay_lr}"
+    )
+    trainer = SFTTrainer(
+        model=model,
+        tokenizer=tokenizer,
+        train_dataset=part,
+        args=SFTConfig(
+            dataset_text_field="text",
+            max_length=a.max_seq,
+            per_device_train_batch_size=BATCH,
+            gradient_accumulation_steps=ACCUM,
+            max_steps=a.replay_steps,
+            learning_rate=a.replay_lr,
+            lr_scheduler_type="constant",
+            optim="adamw_8bit",
+            logging_steps=5,
+            save_strategy="no",
+            output_dir=str(a.out / "replay"),
+            seed=3407,
+            report_to="none",
+            disable_tqdm=True,
+        ),
+        callbacks=[StepLog()],
+    )
+    trainer.remove_callback(PrinterCallback)
+    trainer = train_on_responses_only(trainer, instruction_part=USER_TURN, response_part=MODEL_TURN)
+    return trainer.train()
+
+
 def new_lora(model, r):
     stage(3, f"LoRA r={r}", "учим не всю модель, а маленькие добавки к её слоям: быстро и влезает в память")
     model = FastModel.get_peft_model(
@@ -217,6 +252,14 @@ def main(argv=None):
     ap.add_argument("--grpo-minutes", type=float, default=0, help="самообучение с компилятором, минут")
     ap.add_argument("--grpo-generations", type=int, default=4, help="решений на задачу за шаг")
     ap.add_argument("--grpo-max-new", type=int, default=512, help="токенов в решении")
+    ap.add_argument(
+        "--replay-every",
+        type=float,
+        default=20,
+        help="минут самообучения между повторами старого; 0 — без повтора",
+    )
+    ap.add_argument("--replay-steps", type=int, default=15, help="шагов обычного обучения в одном повторе")
+    ap.add_argument("--replay-lr", type=float, default=2e-5, help="шаг обучения повтора (меньше, чем в SFT)")
     ap.add_argument("--gguf-tmp", dest="gguf_tmp", type=Path, default=Path("/kaggle/temp/gguf"))
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
@@ -265,7 +308,17 @@ def main(argv=None):
         stage(
             5, "самообучение с компилятором", "модель пишет решения, компилятор судит, удачные закрепляются"
         )
-        stats = grpo.run(model, tokenizer, a, note)
+        again = None
+        if a.replay_every:
+            old = dataset(tokenizer, a.data)["train"]
+            note(
+                f"против забывания: каждые {a.replay_every:g} мин — повтор на готовых примерах ({len(old)} всего)"
+            )
+
+            def again(chunk):
+                return replay(model, tokenizer, old, a, chunk)
+
+        stats = grpo.run(model, tokenizer, a, note, replay=again)
     else:
         stage(4, "данные", "пары «задача → код на Saltic» из твоих репозиториев, в шаблоне чата модели")
         ds = dataset(tokenizer, a.data)

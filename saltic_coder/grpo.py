@@ -148,20 +148,46 @@ def config(a, out):
     return GRPOConfig(**{k: v for k, v in want.items() if k in known})
 
 
-def run(model, tokenizer, a, note=print):
+def chunks(total, every):
+    """Порции самообучения в минутах: total, порезанный по every (0 — одной порцией)."""
+    if not every or every >= total:
+        return [total]
+    out = [every] * int(total // every)
+    if total - sum(out) > 0.5:
+        out.append(round(total - sum(out), 2))
+    return out
+
+
+def run(model, tokenizer, a, note=print, replay=None):
+    """Самообучение порциями; между порциями replay(номер) — повтор старого (ZEP-162).
+    Время повтора входит в общий бюджет --grpo-minutes."""
     ds = tasks_dataset()
     fixes = sum("~" in i for i in ds["task_id"])
     note(f"из них починок по настоящей ошибке компилятора: {fixes}")
     note(f"задач: {len(ds)}; на каждую {a.grpo_generations} решения, до {a.grpo_max_new} токенов")
     note(f"время: {a.grpo_minutes} мин; бенч сюда не входит — он проверит итог честно")
     print(LEGEND, flush=True)
-    trainer = GRPOTrainer(
-        model=model,
-        processing_class=tokenizer,
-        reward_funcs=[Judge(a.compiler, a.saltic_home)],
-        args=config(a, a.out / "grpo"),
-        train_dataset=ds.shuffle(seed=3407),
-        callbacks=[Clock(a.grpo_minutes)],
-    )
-    trainer.remove_callback(PrinterCallback)  # сырые словари — дубль строк Clock
-    return trainer.train()
+    end = time.time() + a.grpo_minutes * 60
+    plan = chunks(a.grpo_minutes, getattr(a, "replay_every", 0) if replay else 0)
+    if len(plan) > 1:
+        note(f"порций самообучения: {len(plan)} по ~{plan[0]:g} мин, между ними повтор старого")
+    judge, stats = Judge(a.compiler, a.saltic_home), None
+    for i, minutes in enumerate(plan):
+        left = (end - time.time()) / 60
+        if left < 1:
+            break
+        if len(plan) > 1:
+            note(f"порция {i + 1}/{len(plan)} самообучения: {min(minutes, left):.0f} мин")
+        trainer = GRPOTrainer(
+            model=model,
+            processing_class=tokenizer,
+            reward_funcs=[judge],
+            args=config(a, a.out / "grpo"),
+            train_dataset=ds.shuffle(seed=3407 + i),
+            callbacks=[Clock(min(minutes, left))],
+        )
+        trainer.remove_callback(PrinterCallback)  # сырые словари — дубль строк Clock
+        stats = trainer.train()
+        if replay and i < len(plan) - 1 and end - time.time() > 120:
+            replay(i)
+    return stats

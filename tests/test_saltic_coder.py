@@ -472,3 +472,13 @@ def test_telegram_failure_does_not_break_run(monkeypatch):
 
     monkeypatch.setattr(launch.urllib.request, "urlopen", down)
     assert launch.telegram("итог", env={"TELEGRAM_BOT_TOKEN": "T", "TELEGRAM_CHAT_ID": "1"}) is False
+
+
+def test_grpo_chunks_for_replay():
+    # Given 150 мин и повтор каждые 20, When план, Then порции по 20 и хвост; без повтора — одна порция.
+    pytest.importorskip("trl")
+    from saltic_coder import grpo  # noqa: PLC0415
+
+    assert grpo.chunks(150, 20) == [20, 20, 20, 20, 20, 20, 20, 10]
+    assert grpo.chunks(150, 0) == [150]
+    assert grpo.chunks(10, 20) == [10]
