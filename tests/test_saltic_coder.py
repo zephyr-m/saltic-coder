@@ -540,12 +540,29 @@ def test_telegram_sends_result_or_stays_silent(monkeypatch):
     assert body["chat_id"] == "42" and body["text"].startswith("✅ прогон\nрешено 11/14")
 
 
+def test_telegram_retries_after_network_blink(monkeypatch):
+    # Given первая попытка сорвалась, When отправка, Then вторая доходит.
+    calls = []
+
+    def blink(req, timeout):
+        calls.append(req)
+        if len(calls) == 1:
+            raise launch.urllib.error.URLError("сеть моргнула")
+        return io.BytesIO(b'{"ok": true}')
+
+    monkeypatch.setattr(launch.urllib.request, "urlopen", blink)
+    monkeypatch.setattr(launch.time, "sleep", lambda s: None)
+    assert launch.telegram("итог", env={"TELEGRAM_BOT_TOKEN": "T", "TELEGRAM_CHAT_ID": "1"}) is True
+    assert len(calls) == 2
+
+
 def test_telegram_failure_does_not_break_run(monkeypatch):
     # Given Телеграм недоступен, When отправка, Then прогон не падает.
     def down(req, timeout):
         raise launch.urllib.error.URLError("нет сети")
 
     monkeypatch.setattr(launch.urllib.request, "urlopen", down)
+    monkeypatch.setattr(launch.time, "sleep", lambda s: None)
     assert launch.telegram("итог", env={"TELEGRAM_BOT_TOKEN": "T", "TELEGRAM_CHAT_ID": "1"}) is False
 
 

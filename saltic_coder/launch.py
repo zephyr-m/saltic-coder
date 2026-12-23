@@ -66,6 +66,7 @@ def unmangle(text):
     return "\n".join(fixed)
 
 
+RETRY = (0, 5, 20, 60)  # с перед попытками отправить в Телеграм: сеть раннера моргает
 REPORTED = []  # итог прогона уже ушёл в Телеграм
 
 
@@ -184,13 +185,18 @@ def bot(method, body, env=os.environ):
         data=json.dumps({"chat_id": chat, "disable_web_page_preview": True, **body}).encode(),
         headers={"Content-Type": "application/json"},
     )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return json.load(resp)
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        code = getattr(e, "code", "")
-        print(f"Телеграм: {method} не прошёл ({type(e).__name__} {code})", flush=True)  # токен не печатаем
-        return None
+    tries = RETRY if method == "sendMessage" else RETRY[:1]  # правка повторится сама через минуту
+    for pause in tries:
+        time.sleep(pause)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return json.load(resp)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            code = getattr(e, "code", None)
+            print(f"Телеграм: {method} не прошёл ({type(e).__name__} {code or ''})", flush=True)  # без токена
+            if code and code != 429 and code < 500:
+                return None  # неверный токен или чат: повтор не поможет
+    return None
 
 
 def telegram(text, env=os.environ, silent=False):
