@@ -64,7 +64,11 @@ def keep(card, hub):
 def row(version, what, s):
     """Строка таблицы по сводке бенча: решено, pass@1, собирается."""
     pct = lambda x: f"{round(100 * x)} %"  # noqa: E731
-    return f"| v{version} | {what} | {s['solved']} / {s['tasks']} | {pct(s['pass@1'])} | {pct(s['compile_rate'])} |"
+    solved, passed = f"{s['solved']} / {s['tasks']}", pct(s["pass@1"])
+    if first := s.get("by_rung", {}).get("1"):  # ступень 1 — чтобы сравнивать со старыми версиями
+        solved = f"{first['solved']} / {first['tasks']} · {solved}"
+        passed = f"{pct(first['pass@1'])} · {passed}"
+    return f"| v{version} | {what} | {solved} | {passed} | {pct(s['compile_rate'])} |"
 
 
 def expected(name, train_args):
