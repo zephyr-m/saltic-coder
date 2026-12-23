@@ -754,7 +754,7 @@ def test_notebook_refuses_wrong_adapter(tmp_path):
 def test_practice_harness_hides_tests_and_drops_own_program():
     # Given ответ модели со своей program(), When сборка, Then её program() нет, тесты — наши, use io есть.
     ready, tasks = practice.load()
-    assert len(ready) == 40 and len(tasks) > 950
+    assert len(ready) == 83 and len(tasks) == 931  # 33 готовых и 50 эталонов (ZEP-307)
     row = {"signature": "twice(n)", "task": "Удвой n.", "tests": [{"args": ["2"], "expected": "4"}]}
     answer = 'skill twice(n) {\n    out n * 2\n}\n\nprogram() {\n    io.show("4")\n    out none\n}\n'
     code = practice.program(answer, practice.harness(row))

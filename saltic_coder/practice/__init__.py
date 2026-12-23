@@ -18,6 +18,10 @@ PROGRAM = re.compile(r"^program\s*\(.*?^\}[ \t]*\n?", re.MULTILINE | re.DOTALL)
 def load():
     """(с решениями — для разминки, без решений — для самообучения)."""
     rows = [json.loads(x) for p in sorted(HERE.glob("block*.jsonl")) for x in p.open(encoding="utf-8")]
+    # эталоны (ZEP-307): решения к задачам, которые модель не решила ни разу; проверены скрытыми тестами
+    etalons = {r["id"]: r for r in map(json.loads, (HERE / "etalons.jsonl").open(encoding="utf-8"))}
+    # wait — решению нужны функции, которых ещё нет в выпуске Saltic на Kaggle
+    rows = [r | etalons.get(r["id"], {}) for r in rows if "wait" not in r]
     return [r for r in rows if "solution" in r], [r for r in rows if "solution" not in r]
 
 
@@ -53,7 +57,8 @@ def program(code, tests):
 
 
 def examples(rows):
-    """Готовые ответы для разминки: постановки с решениями и примеры новых функций языка."""
+    """Готовые ответы для разминки: постановки с решениями и примеры новых функций языка. Примеры с функциями,
+    которых ещё нет в выпуске Saltic на Kaggle, ждут в examples_next.jsonl: судья их не соберёт."""
     ready = [json.loads(x) for x in (HERE / "examples.jsonl").open(encoding="utf-8")]
     return [(prompt(r), r["solution"]) for r in rows] + [(r["prompt"], r["solution"]) for r in ready]
 
