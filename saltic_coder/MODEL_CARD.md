@@ -19,7 +19,7 @@ tags:
   - unsloth
   - gemma4
 model-index:
-  - name: saltic-coder-gemma4-e2b-v0.3
+  - name: saltic-coder-gemma4-e2b-v0.4
     results:
       - task:
           type: text-generation
@@ -29,13 +29,13 @@ model-index:
           name: Saltic bench, ступень 1 (14 задач)
         metrics:
           - type: pass@1
-            value: 57.1
+            value: 64.3
             name: pass@1, %
           - type: pass@4
             value: 78.6
             name: pass@4, %
           - type: compile_rate
-            value: 85.7
+            value: 82.1
             name: собирается, %
 ---
 
@@ -46,19 +46,20 @@ model-index:
 не нужны.
 
 - **База:** Gemma 4 E2B (около 2 млрд рабочих параметров) — `unsloth/gemma-4-E2B-it`.
-- **Метод:** QLoRA через Unsloth, r = 16, на бесплатной T4 в Kaggle.
-- **Адаптер LoRA** лежит рядом, в папке `saltic-coder-gemma4-e2b-v0.3-lora/`.
+- **Метод:** QLoRA через Unsloth, r = 64 (с v0.4; до неё r = 16), на бесплатной T4 в Kaggle.
+- **Адаптер LoRA** лежит рядом, в папке `saltic-coder-gemma4-e2b-v0.4-lora/`.
 
 ## Файлы
 
 | файл | точность | размер | когда брать |
 |---|---|---|---|
-| `saltic-coder-gemma4-e2b-v0.3.BF16.gguf` | полная (родная для Gemma) | 8,7 ГБ | **лучшее качество**; Saltic не смазан |
-| `saltic-coder-gemma4-e2b-v0.3.Q8_0.gguf` | 8 бит | 5,0 ГБ | почти без потерь, если влезает |
-| `saltic-coder-gemma4-e2b-v0.3.Q4_K_M.gguf` | 4 бита | 3,4 ГБ | влезает в 4 ГБ видеопамяти, но Saltic путает |
-| [v0.2 в теге `v0.2`](https://huggingface.co/Zephyr-M/saltic-coder/tree/v0.2) | те же три | | прошлая версия, для сравнения |
+| `saltic-coder-gemma4-e2b-v0.4.BF16.gguf` | полная (родная для Gemma) | 8,7 ГБ | **лучшее качество**; Saltic не смазан |
+| `saltic-coder-gemma4-e2b-v0.4.Q8_0.gguf` | 8 бит | 5,0 ГБ | почти без потерь, если влезает |
+| `saltic-coder-gemma4-e2b-v0.4.Q4_K_M.gguf` | 4 бита | 3,4 ГБ | влезает в 4 ГБ видеопамяти, но Saltic путает |
+| `saltic-coder-gemma4-e2b-v0.4-r64-sft.*.gguf` | те же три | | v0.4 до самообучения (тег `v0.4-r64-sft`): на ступени 1 чуть сильнее |
+| [v0.3](https://huggingface.co/Zephyr-M/saltic-coder/tree/v0.3), [v0.2](https://huggingface.co/Zephyr-M/saltic-coder/tree/v0.2) в тегах | те же три | | прошлые версии, для сравнения |
 
-В `main` лежит только последняя версия; прошлые — в тегах `v0.2`, `v0.3`… (Files → ветка/тег).
+В `main` лежит последняя версия; прошлые — в тегах `v0.2`, `v0.3`, `v0.4-r64-sft`… (Files → ветка/тег).
 
 Знание Saltic сидит в тонком слое адаптера, и сжатие бьёт по нему первым. Если Q4 путает
 синтаксис, сравни с Q8 и BF16 на той же задаче.
@@ -70,7 +71,9 @@ model-index:
 | база | Gemma 4 E2B без обучения | 0 / 14 | 0 % | 0 % |
 | v0.1 | весь код на Saltic: ~200 тыс. строк, 4 466 примеров «файл» и «навык» | 0 / 14 | 0 % | 39 % |
 | v0.2 | доучивание v0.1: 205 учебных программ с выводом через `io.show` ×3 + 400 старых примеров, 127 шагов, 34 мин | 11 / 14 | 50 % | 73 % |
-| **v0.3** | самообучение v0.2 с компилятором (GRPO, 2,5 ч): 205 задач и 408 починок по настоящей ошибке компилятора; вес адаптера тот же | **11 / 14** | **57 %** | **86 %** |
+| v0.3 | самообучение v0.2 с компилятором (GRPO, 2,5 ч): 205 задач и 408 починок по настоящей ошибке компилятора; вес адаптера тот же | 11 / 14 | 57 % | 86 % |
+| v0.4-r64-sft | с базы заново, адаптер r = 64 (~96 млн параметров вместо ~24), те же данные, что у v0.1 + v0.2 (программы ×3), 634 шага | 11 / 14 | 68 % | 89 % |
+| **v0.4** | самообучение v0.4-r64-sft (GRPO, 2,5 ч), как у v0.3 | **11 / 14** | **64 %** | **82 %** |
 
 v0.1 писала логику верно, но отдавала результат через `out`, а не печатала его, и выдумывала
 синтаксис. 205 коротких канонических программ это исправили.
@@ -78,6 +81,13 @@ v0.1 писала логику верно, но отдавала результ�
 ## Графики
 
 Каждый прогон сам рисует графики в `charts/`: ошибку при обучении, награду при самообучении.
+
+![v0.4: самообучение ранга 64](https://huggingface.co/Zephyr-M/saltic-coder/resolve/main/charts/saltic-coder-gemma4-e2b-v0.4.png)
+
+Ранг 64 одним обучением с учителем дошёл туда, куда ранг 16 добрался только с самообучением.
+Самообучение поверх него снова поменяло задачи местами: `reverse` теперь решается 4 из 4
+(было 0), `wallet-error` — 4 из 4, но `fibonacci`, `join` и `primes` просели. Значит, при
+самообучении надо подмешивать уже решённое.
 
 ![v0.3: самообучение — средняя награда растёт с 0,44 до 0,62](https://huggingface.co/Zephyr-M/saltic-coder/resolve/main/charts/saltic-coder-gemma4-e2b-v0.3.png)
 
@@ -88,11 +98,13 @@ v0.3 решила столько же задач бенча, но другие: 
 
 ## Бенч
 
-14 задач ступени 1: функции, циклы, Box, enum, ошибки и `rescue`. Судят только компилятор
-Saltic и вывод программы, человек ничего не оценивает. На задачу — 4 ответа, решено = прошёл
-хотя бы один (pass@4 = 79 %).
+Ступень 1 — 14 задач: функции, циклы, Box, enum, ошибки и `rescue`. Ступень 2 (с v0.4) —
+ещё 36 задач посложнее, без пересечения с учебными программами. Судят только компилятор Saltic
+и вывод программы, человек ничего не оценивает. На задачу — 4 ответа, решено = прошёл хотя бы один.
 
-v0.3 не решает `fizzbuzz`, `lamp-enum` и `gcd` — v0.2 их решала, при самообучении они забылись.
+v0.4 на всех 50: решено 29, pass@1 41 %, собирается 78 %; ступень 2 — 18 из 36, pass@1 32 %.
+Не решает `fizzbuzz` и `lamp-enum` (как v0.3), на ступени 2 — строки (`swapcase`, `snake-case`,
+`common-prefix`, `pangram`), скобки, спираль и задачи на массивы (`kadane`, `leaders`, `equilibrium`).
 
 ## Запуск — скопируй одну строку
 
@@ -103,19 +115,19 @@ http://localhost:8080 — там чат, температура уже 0. Это
 **Q4 — 3,4 ГБ, влезает в 4 ГБ видеопамяти:**
 
 ```bash
-llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.3.Q4_K_M.gguf -ngl 99 -c 4096 --temp 0
+llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.4.Q4_K_M.gguf -ngl 99 -c 4096 --temp 0
 ```
 
 **Q8 — 5 ГБ, почти без потерь:**
 
 ```bash
-llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.3.Q8_0.gguf -ngl 99 -c 4096 --temp 0
+llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.4.Q8_0.gguf -ngl 99 -c 4096 --temp 0
 ```
 
 **BF16 — 8,7 ГБ, полная точность:**
 
 ```bash
-llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.3.BF16.gguf -ngl 99 -c 4096 --temp 0
+llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.4.BF16.gguf -ngl 99 -c 4096 --temp 0
 ```
 
 Видеопамяти меньше, чем весит файл, — замени `-ngl 99` на `-ngl 20`: часть слоёв уйдёт на процессор.
@@ -123,7 +135,7 @@ llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v
 **NixOS, без установки llama.cpp** — то же самое через `nix shell`, например Q8:
 
 ```bash
-nix shell nixpkgs#llama-cpp -c llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.3.Q8_0.gguf -ngl 99 -c 4096 --temp 0
+nix shell nixpkgs#llama-cpp -c llama-server --hf-repo Zephyr-M/saltic-coder --hf-file saltic-coder-gemma4-e2b-v0.4.Q8_0.gguf -ngl 99 -c 4096 --temp 0
 ```
 
 **Как спрашивать** — так же, как учили: задача одной фразой, в конце «Ответь кодом в одном блоке
