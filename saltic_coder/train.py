@@ -304,7 +304,11 @@ def main(argv=None):
     ap.add_argument("--saltic-home", type=Path)
     ap.add_argument("--model", default="unsloth/gemma-4-E2B-it")
     ap.add_argument("--max-seq", type=int, default=4096)
-    ap.add_argument("--full-precision", action="store_true", help="LoRA вместо QLoRA (на T4 16 ГБ влезает)")
+    ap.add_argument(
+        "--allow-quantization",
+        action="store_true",
+        help="сжать модель (4 бита в обучении, форматы кроме BF16) — только с разрешения Зефира",
+    )
     ap.add_argument("--lora-r", type=int, default=16)
     ap.add_argument("--epochs", type=float, default=1)
     ap.add_argument("--lr", type=float, default=2e-4)
@@ -332,11 +336,19 @@ def main(argv=None):
     ap.add_argument("--replay-lr", type=float, default=2e-5, help="шаг обучения повтора (меньше, чем в SFT)")
     ap.add_argument("--gguf-tmp", dest="gguf_tmp", type=Path, default=Path("/kaggle/temp/gguf"))
     a = ap.parse_args(argv)
+    if not a.allow_quantization and a.quant.strip().lower() != "bf16":
+        ap.error(f"--quant {a.quant}: сжатие запрещено, нужен --allow-quantization с разрешения Зефира")
     a.out.mkdir(parents=True, exist_ok=True)
     judge = {"saltic_home": a.saltic_home, "n": a.bench_n, "k": a.bench_n}
 
     source = a.from_lora or a.model
-    stage(1, f"загрузка {source}", "базовая модель; в 4 битах (QLoRA) она влезает в видеокарту Kaggle")
+    stage(
+        1,
+        f"загрузка {source}",
+        "базовая модель; в 4 битах — по разрешению"
+        if a.allow_quantization
+        else "базовая модель в исходном размере, без сжатия",
+    )
     gpu = torch.cuda.get_device_properties(0)
     note(f"видеокарта: {gpu.name}, {gpu.total_memory / 2**30:.1f} ГБ; bf16: {torch.cuda.is_bf16_supported()}")
     base_name = a.model
@@ -346,7 +358,7 @@ def main(argv=None):
         base_name = base.get("base_model_name_or_path") or a.model
     # папка адаптера вместо имени модели: Unsloth сам грузит базовую модель и надевает адаптер
     model, tokenizer = FastModel.from_pretrained(
-        model_name=str(source), dtype=None, max_seq_length=a.max_seq, load_in_4bit=not a.full_precision
+        model_name=str(source), dtype=None, max_seq_length=a.max_seq, load_in_4bit=a.allow_quantization
     )
     tokenizer = prepare_chat(tokenizer, base_name)  # без режима размышлений
     note(f"занято памяти видеокарты: {torch.cuda.memory_allocated() / 2**30:.1f} ГБ")
