@@ -73,3 +73,23 @@ def test_onstart_fits_and_carries_the_bomb():
     bomb = text.split("<<'END'\n")[1].split("\nEND")[0]
     assert len(text) < 4048 and "time.sleep(3600)" in bomb
     compile(bomb, "bomb.py", "exec")
+
+
+def test_every_message_ends_with_money(monkeypatch):
+    # Given карта за $1.10/ч работает полчаса, When сводка, Then в конце остаток, трата и потолок;
+    # Vast молчит — сводка уходит без остатка; карты уже нет — трата не растёт.
+    said = []
+    monkeypatch.setattr(vast.launch, "telegram", lambda text, *a, **k: said.append(text))
+    monkeypatch.setattr(vast, "api", lambda *a, **k: {"credit": 2.41})
+    p = vast.Purse("Dory", env={})
+    p.limit, p.hour, p.born = 1.95, 1.10, vast.time.time() - 1800
+    p.event("проверка")
+    assert said[-1] == "проверка\nVast: на счету $2,41, прогон уже съел $0,55, потолок $1,95"
+
+    def down(*a, **k):
+        raise vast.RefusedError("нет связи")
+
+    monkeypatch.setattr(vast, "api", down)
+    p.spent = 0.85
+    p.event("итог")
+    assert said[-1] == "итог\nVast: прогон уже съел $0,85, потолок $1,95"

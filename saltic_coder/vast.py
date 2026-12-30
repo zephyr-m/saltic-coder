@@ -86,6 +86,33 @@ def destroy(ident):
     return False
 
 
+def money(usd):
+    return f"${usd:.2f}".replace(".", ",")
+
+
+class Purse(launch.Progress):
+    """Ход прогона, где каждая сводка в Телеграм кончается деньгами: остаток, трата, потолок."""
+
+    limit, hour, born, spent = 0.0, 0.0, None, None  # spent — итог, когда карты уже нет
+
+    def purse(self):
+        spent = self.spent
+        if spent is None:
+            spent = (time.time() - self.born) / 3600 * self.hour if self.born else 0.0
+        try:
+            credit = api("GET", "users/current/", tries=1).get("credit")
+        except RefusedError:  # сводка важнее остатка
+            credit = None
+        left = f"на счету {money(credit)}, " if credit is not None else ""
+        return f"Vast: {left}прогон уже съел {money(spent)}, потолок {money(self.limit)}"
+
+    def event(self, text):
+        super().event(f"{text}\n{self.purse()}")
+
+    def close(self, ok, text=""):
+        super().close(ok, f"{text}\n{self.purse()}")
+
+
 def rank(offer):
     """Место карты в списке желания; не из списка — None."""
     name = offer.get("gpu_name", "").replace("_", " ").upper()
@@ -361,15 +388,17 @@ def main(argv=None):
     key = a.work / "key"
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", LABEL, "-f", str(key)], check=True)
     name = f"Saltic Coder · dory-2.0-4b v{a.model_version}"
-    progress = launch.Progress(f"saltic-coder: Dory на Vast.ai, v{a.model_version}", name=name)
+    progress = Purse(f"saltic-coder: Dory на Vast.ai, v{a.model_version}", name=name)
+    progress.limit = budget
     ident, code, log, trouble = None, None, "", ""
     try:
         # цена следующих карт в списке может быть выше: время жизни считаем по самой дорогой из трёх
         price = max(o["dph_total"] for o in found[:3])
         minutes = min(minutes, budget / price * 60)
         ident, shell, offer, born = rent(found, key, minutes * 60)
+        progress.hour, progress.born = offer["dph_total"], born
         progress.event(
-            f"🚀 Vast: {offer['gpu_name']} за ${offer['dph_total']:.2f}/ч. Потолок: {minutes:.0f} мин, ${budget:.2f}"
+            f"🚀 Vast: {offer['gpu_name']} за {money(offer['dph_total'])}/ч, не дольше {minutes:.0f} мин"
         )
         shell.run("mkdir -p /root/work")
         shell.put(path, "/root/work/parcel.tar.gz")
@@ -389,6 +418,7 @@ def main(argv=None):
         if ident:
             destroy(ident)
             spent = (time.time() - born) / 3600 * offer["dph_total"]
+            progress.spent = spent
             print(f"карта работала {(time.time() - born) / 60:.0f} мин, примерно ${spent:.2f}", flush=True)
         key.unlink(missing_ok=True)
     (out / "vast.log").write_text(log, encoding="utf-8")
