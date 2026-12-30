@@ -216,17 +216,23 @@ class Shell:
 
 REMOTE = """#!/bin/bash
 # На карте: библиотеки → веса → обучение. Код конца — в done.
-export PATH=/opt/conda/bin:$PATH PYTHONUNBUFFERED=1 HF_HUB_DISABLE_PROGRESS_BARS=1 TOKENIZERS_PARALLELISM=false
+export PATH=/opt/conda/bin:$PATH PYTHONUNBUFFERED=1 PIP_BREAK_SYSTEM_PACKAGES=1 HF_HUB_DISABLE_PROGRESS_BARS=1 TOKENIZERS_PARALLELISM=false
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 cd /root/work
 (
   set -e
+  python3 -c "import sys, torch; print('  · python', sys.version.split()[0], '· torch', torch.__version__)"
   echo "▶ зависимости: NVIDIA NeMo AutoModel и быстрое ядро для Dory"
-  pip install -q --root-user-action=ignore "$(ls ./nemo_automodel-*.whl)[fla]" peft
+  python3 -m pip install -q --root-user-action=ignore "$(ls ./nemo_automodel-*.whl)[fla]" peft
+  if [ -n "$REHEARSAL" ]; then
+    echo "▶ репетиция без видеокарты: библиотеки, настоящий токенизатор, все примеры"
+    python3 -m saltic_coder.dory --data data --out out --compiler - --rehearse
+    exit 0
+  fi
   echo "▶ веса Dory с Hugging Face"
-  python -c "from huggingface_hub import snapshot_download as d; print('  ·', d('nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16', allow_patterns=['*.json','*.safetensors','*.jinja']))"
+  python3 -c "from huggingface_hub import snapshot_download as d; print('  ·', d('nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16', allow_patterns=['*.json','*.safetensors','*.jinja']))"
   chmod +x saltic/bootstrap/saltic
-  python -m saltic_coder.dory --data data --out out --compiler "$PWD/saltic/bootstrap/saltic" --saltic-home "$PWD/saltic" TRAIN_ARGS
+  python3 -m saltic_coder.dory --data data --out out --compiler "$PWD/saltic/bootstrap/saltic" --saltic-home "$PWD/saltic" TRAIN_ARGS
 )
 echo $? > done
 """
@@ -322,9 +328,13 @@ def main(argv=None):
     ap.add_argument("--max-hour", type=float, default=2.6, help="дороже за час не брать, $")
     ap.add_argument("--max-usd", type=float, default=2.8, help="больше за прогон не тратить, $")
     ap.add_argument("--max-minutes", type=float, default=150)
+    ap.add_argument("--pack", action="store_true", help="только собрать посылку в --work: для репетиции")
     ap.add_argument("--look", action="store_true", help="только показать карты и цены, ничего не арендуя")
     ap.add_argument("--cleanup", action="store_true", help="уничтожить всё, что осталось с нашей меткой")
     a = ap.parse_args(argv)
+    if a.pack:
+        parcel(a.work, a.train_args)
+        return
     if not os.environ.get("VAST_API_KEY"):
         sys.exit("::error::нет ключа Vast в секретах репозитория (VAST_API_KEY)")
     if a.cleanup:

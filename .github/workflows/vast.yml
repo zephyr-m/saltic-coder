@@ -5,6 +5,10 @@ name: vast
 on:
   workflow_dispatch:
     inputs:
+      rehearse:
+        description: Только репетиция без карты (look тоже выключить)
+        type: boolean
+        default: false
       look:
         description: Только показать карты и цены, ничего не арендовать
         type: boolean
@@ -50,8 +54,17 @@ jobs:
           python -m saltic_coder.bench --self-test --compiler work/saltic/bootstrap/saltic --saltic-home work/saltic
           python -m saltic_coder.collect --repos work/saltic work/saltic-soft work/saltic-registry --out work/data --programs-repeat 3
           ls -la work
-      - name: Обучение на Vast.ai
+      - name: Репетиция в том же образе (бесплатно, до аренды)
         if: ${{ !inputs.look }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          python -m saltic_coder.vast --pack --work work
+          mkdir stage && tar xzf work/parcel.tar.gz -C stage
+          image=$(python -c "from saltic_coder.vast import IMAGE; print(IMAGE)")
+          docker run --rm -e REHEARSAL=1 -v "$PWD/stage:/root/work" "$image" bash /root/work/remote.sh
+          test "$(cat stage/done)" = 0
+      - name: Обучение на Vast.ai
+        if: ${{ !inputs.look && !inputs.rehearse }}
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}

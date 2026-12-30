@@ -236,6 +236,27 @@ def fit(model, lora, train, held, pad, a, device):
     return stats | {"steps": total, "minutes": (time.time() - began) / 60}
 
 
+def rehearse(tokenizer, a):
+    """Всё, что можно проверить без видеокарты и без денег: импорты, разметка и длина каждого примера."""
+    from flash_linear_attention.ops.gated_delta_rule import chunk_gated_delta_rule  # noqa: F401, PLC0415
+    from nemo_automodel.components.models.dory2.model import Dory2ForCausalLM  # noqa: F401, PLC0415
+    from peft import get_peft_model  # noqa: F401, PLC0415
+
+    for part in ("train", "eval"):
+        rows = load_rows(tokenizer, a.data / f"{part}.jsonl", a.max_seq)
+        sizes = sorted(len(ids) for ids, _ in rows)
+        cut = sum(s >= a.max_seq for s in sizes)
+        note(
+            f"{part}: {len(rows)} примеров, {sum(sizes):,} токенов, середина {sizes[len(sizes) // 2]}, обрезано {cut}"
+        )
+    ids, labels = rows[0]
+    note(
+        f"ответ начинается с: {tokenizer.decode([i for i, y in zip(ids, labels, strict=True) if y != -100])[:80]!r}"
+    )
+    note(f"конец ответа: {tokenizer.convert_ids_to_tokens(ids[-1])}, добивка: {tokenizer.pad_token}")
+    note("репетиция прошла")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", type=Path, required=True)
@@ -252,6 +273,7 @@ def main(argv=None):
     ap.add_argument("--check", type=int, default=100, help="проверка на eval раз в столько шагов")
     ap.add_argument("--bench-n", type=int, default=4)
     ap.add_argument("--kernel", default="fla", choices=("fla", "torch"))
+    ap.add_argument("--rehearse", action="store_true", help="проверить библиотеки и данные без видеокарты")
     a = ap.parse_args(argv)
     from transformers import PreTrainedTokenizerFast  # noqa: PLC0415
 
@@ -259,6 +281,9 @@ def main(argv=None):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     judge = {"saltic_home": a.saltic_home, "n": a.bench_n, "k": a.bench_n}
     torch.manual_seed(3407)
+    if a.rehearse:
+        rehearse(PreTrainedTokenizerFast.from_pretrained(a.model), a)
+        return
 
     stage(1, f"загрузка {a.model}", "базовая модель в исходном размере, без сжатия")
     if device == "cuda":
