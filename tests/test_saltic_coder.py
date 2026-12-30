@@ -643,7 +643,7 @@ def test_dashboard_draws_png(tmp_path):
 
 
 def test_telegram_sends_new_picture_after_each_portion(monkeypatch, tmp_path):
-    # Given прогон идёт, When порция закончилась, Then новая картинка без звука; ничего не правится и не удаляется.
+    # Given прогон идёт, When порция закончилась, Then новая картинка со звуком; ничего не правится и не удаляется.
     calls = []
 
     def fake(method, body, env=None, photo=None):
@@ -659,7 +659,7 @@ def test_telegram_sends_new_picture_after_each_portion(monkeypatch, tmp_path):
     assert calls == []
     progress("running", BOARD_LOG + two)
     progress("running", BOARD_LOG + two + step)
-    assert calls == [("sendPhoto", "🐣 Saltic Coder v9\nпорция 1 закончена, пройдено 40% обучения", True)]
+    assert calls == [("sendPhoto", "🐣 Saltic Coder v9\nпорция 1 закончена, пройдено 40% обучения", False)]
     progress("complete", BOARD_LOG + two + step, force=True)
     progress.close(ok=True, text="решено 30 из 50")
     assert calls[1:] == [("sendPhoto", "✅ Saltic Coder v9\nрешено 30 из 50", False)]

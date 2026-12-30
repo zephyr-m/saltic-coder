@@ -39,7 +39,7 @@ def main(env=os.environ):
     if not text or not env.get("TELEGRAM_BOT_TOKEN") or not env.get("TELEGRAM_CHAT_ID"):
         print("Телеграм: писать не о чем или нет секретов", flush=True)
         return 0
-    return 0 if launch.telegram(text, env, silent=text[0] != "❌") else 1  # видно, что бот не достучался
+    return 0 if launch.telegram(text, env) else 1  # видно, что бот не достучался
 
 
 if __name__ == "__main__":

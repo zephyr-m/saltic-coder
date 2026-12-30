@@ -157,7 +157,7 @@ class Progress:
             self.comment = made and made["id"]
 
     def tell(self):
-        """Закончилась порция — новая картинка в Телеграм, без звука. Старые не правим и не удаляем:
+        """Закончилась порция — новая картинка в Телеграм, со звуком. Старые не правим и не удаляем:
         по ним видно, как росли кривые (ZEP-201)."""
         for name, result in MEASURE.findall(self.log):
             if name not in self.measured:
@@ -168,7 +168,7 @@ class Progress:
             stage, share, _ = brief.position(self.log)
             share = share if stage == 5 else 1  # после последней порции идёт уже бенч
             text = f"🐣 {self.name}\nпорция {done} закончена, пройдено {share:.0%} обучения"
-            if self.picture(text, silent=True):
+            if self.picture(text, silent=False):
                 self.sent = done
 
     def picture(self, text, silent):
@@ -182,8 +182,8 @@ class Progress:
         return bool(photo and bot("sendPhoto", body, self.env, photo))
 
     def event(self, text):
-        """Событие прогона — тихим сообщением."""
-        telegram(text, self.env, silent=True)
+        """Событие прогона — сообщением со звуком."""
+        telegram(text, self.env, silent=False)
 
     def close(self, ok, text=""):
         REPORTED.append(ok)
@@ -241,7 +241,7 @@ def bot(method, body, env=os.environ, photo=None):
 
 
 def telegram(text, env=os.environ, silent=False):
-    """Отдельное сообщение: итог — со звуком, события — тихо."""
+    """Отдельное сообщение; по умолчанию со звуком."""
     sent = bot("sendMessage", {"text": text[:4000], "disable_notification": silent}, env) is not None
     if sent:
         print("Телеграм: отправлено", flush=True)
@@ -522,11 +522,11 @@ def main(argv=None):
         lora, sha, collect_args, train_args = None, "", a.collect_args, a.train_args
         telegram(
             f"🚀 GitHub: прогон запущен{f', модель v{a.model_version}' if a.model_version else ''}",
-            silent=True,
+            silent=False,
         )
         if a.from_version:
             lora, sha = upload_lora(a.from_version, a.out / "lora-upload")
-            telegram(f"📦 GitHub → Kaggle: адаптер версии {a.from_version} загружен", silent=True)
+            telegram(f"📦 GitHub → Kaggle: адаптер версии {a.from_version} загружен")
             collect_args = f"{CONTINUE_COLLECT} {a.collect_args}".strip()
             train_args = f"{CONTINUE_TRAIN} {a.train_args}".strip()
         kid = kernel(work, train_args, collect_args, lora, sha)
