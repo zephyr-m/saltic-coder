@@ -290,6 +290,16 @@ def test_model_named_by_base_and_version(tmp_path):
     assert launch.PUSHED.findall("Kernel version 5 successfully pushed.") == ["5"]
 
 
+def test_rival_base_gets_own_name_and_repo():
+    # Given другая база в аргументах обучения, When имена, Then своё имя и свой репозиторий, Gemma прежняя.
+    args = "--model ibm-granite/granite-4.2-3b --lora-r 64"
+    assert launch.model_name("0.1", args) == "saltic-coder-granite-4.2-3b-v0.1"
+    assert launch.hub_repo(args) == "saltic-coder-granite-4.2-3b"
+    for same in ("", "--lora-r 64", "--model unsloth/gemma-4-E2B-it"):
+        assert launch.hub_repo(same) == "saltic-coder"
+        assert launch.model_name("0.8", same) == "saltic-coder-gemma4-e2b-v0.8"
+
+
 def test_hub_moves_files_and_dirs():
     # Given файлы со старыми именами, When переименование, Then файл и вся папка адаптера — под новые.
     pytest.importorskip("huggingface_hub")

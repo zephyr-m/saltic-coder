@@ -34,7 +34,10 @@ from trl import SFTConfig, SFTTrainer
 
 from saltic_coder.bench import run as bench
 
-USER_TURN, MODEL_TURN = "<|turn>user\n", "<|turn>model\n"  # разметка шаблона gemma-4
+# разметка чата: где вопрос, где ответ. У Gemma — шаблон gemma-4 из Unsloth, у остальных баз — свой
+# шаблон в формате ChatML; Granite ставит перед ответом пустое размышление (ZEP-429)
+GEMMA_TURNS = ("<|turn>user\n", "<|turn>model\n")
+CHATML_TURNS = ("<|im_start|>user\n", "<|im_start|>assistant\n<think></think>")
 BATCH, ACCUM = 1, 8
 STAGES = 6
 T0 = time.time()
@@ -89,13 +92,41 @@ class StepLog(TrainerCallback):
             print(f"  {head} · " + " · ".join(parts), flush=True)
 
 
+def is_gemma(tokenizer):
+    return "<|turn>" in (tokenizer.chat_template or "")
+
+
+def turns(tokenizer):
+    """(начало вопроса, начало ответа) в разметке этой базы: loss считается только по ответам."""
+    return GEMMA_TURNS if is_gemma(tokenizer) else CHATML_TURNS
+
+
+def prepare_chat(tokenizer, source):
+    """Шаблон чата без размышлений: Gemma — из Unsloth, остальные базы — родной, проверенный на разметку."""
+    if "gemma" in source.lower():
+        return get_chat_template(tokenizer, chat_template="gemma-4")
+    if tokenizer.pad_token == tokenizer.eos_token:  # иначе конец ответа примут за пустое место и не выучат
+        tokenizer.pad_token = "<|fim_pad|>"
+    text = to_text(tokenizer, [{"role": "user", "content": "А"}, {"role": "assistant", "content": "Б"}])
+    if not all(x in text for x in CHATML_TURNS) or not text.endswith(tokenizer.eos_token):
+        raise SystemExit(f"незнакомая разметка чата у {source}: {text!r}")
+    return tokenizer
+
+
 def make_generate(model, tokenizer, temperature=0.7, max_new_tokens=1024):
     """generate(prompt, n) для бенча: n ответов модели на одну задачу."""
 
     def generate(prompt, n):
-        msgs = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
+        # Gemma ждёт список частей, Granite — строку; enable_thinking=False выключает размышления Granite
+        gemma = is_gemma(tokenizer)
+        content = [{"type": "text", "text": prompt}] if gemma else prompt
         inputs = tokenizer.apply_chat_template(
-            msgs, add_generation_prompt=True, tokenize=True, return_dict=True, return_tensors="pt"
+            [{"role": "user", "content": content}],
+            add_generation_prompt=True,
+            tokenize=True,
+            return_dict=True,
+            return_tensors="pt",
+            **({} if gemma else {"enable_thinking": False}),
         ).to("cuda")
         out = model.generate(
             **inputs,
@@ -115,7 +146,7 @@ def make_generate(model, tokenizer, temperature=0.7, max_new_tokens=1024):
 def to_text(tokenizer, messages):
     """Разговор → текст в шаблоне чата."""
     text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
-    return text.removeprefix("<bos>")
+    return text.removeprefix("<bos>") if is_gemma(tokenizer) else text.rstrip("\n")
 
 
 def dataset(tokenizer, data):
@@ -170,7 +201,8 @@ def train(model, tokenizer, ds, a):
     )
     trainer.remove_callback(PrinterCallback)  # без tqdm он печатает сырой словарь — дубль строк StepLog
     # учим только ответы: задача и контекст файла в loss не идут
-    trainer = train_on_responses_only(trainer, instruction_part=USER_TURN, response_part=MODEL_TURN)
+    user, answer = turns(tokenizer)
+    trainer = train_on_responses_only(trainer, instruction_part=user, response_part=answer)
     return trainer.train(resume_from_checkpoint=bool(resumed))
 
 
@@ -206,7 +238,8 @@ def replay(model, tokenizer, ds_train, a, chunk=0, where="этап 5/6 · раз
         callbacks=[StepLog(where, " · повтор старого")],
     )
     trainer.remove_callback(PrinterCallback)
-    trainer = train_on_responses_only(trainer, instruction_part=USER_TURN, response_part=MODEL_TURN)
+    user, answer = turns(tokenizer)
+    trainer = train_on_responses_only(trainer, instruction_part=user, response_part=answer)
     return trainer.train()
 
 
@@ -306,14 +339,16 @@ def main(argv=None):
     stage(1, f"загрузка {source}", "базовая модель; в 4 битах (QLoRA) она влезает в видеокарту Kaggle")
     gpu = torch.cuda.get_device_properties(0)
     note(f"видеокарта: {gpu.name}, {gpu.total_memory / 2**30:.1f} ГБ; bf16: {torch.cuda.is_bf16_supported()}")
+    base_name = a.model
     if a.from_lora:
         base = json.loads((a.from_lora / "adapter_config.json").read_text(encoding="utf-8"))
         note(f"готовый адаптер: базовая модель {base.get('base_model_name_or_path')}, r={base.get('r')}")
+        base_name = base.get("base_model_name_or_path") or a.model
     # папка адаптера вместо имени модели: Unsloth сам грузит базовую модель и надевает адаптер
     model, tokenizer = FastModel.from_pretrained(
         model_name=str(source), dtype=None, max_seq_length=a.max_seq, load_in_4bit=not a.full_precision
     )
-    tokenizer = get_chat_template(tokenizer, chat_template="gemma-4")  # без режима размышлений
+    tokenizer = prepare_chat(tokenizer, base_name)  # без режима размышлений
     note(f"занято памяти видеокарты: {torch.cuda.memory_allocated() / 2**30:.1f} ГБ")
 
     if a.export_only:

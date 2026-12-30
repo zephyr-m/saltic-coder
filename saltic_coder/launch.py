@@ -36,6 +36,7 @@ from saltic_coder import kaggle as kaggle_run
 ROOT = Path(__file__).resolve().parents[1]
 HF_REPO = "saltic-coder"  # модель на Hugging Face: <пользователь токена>/saltic-coder
 BASE_TAG = "gemma4-e2b"  # база в имени файла: адаптер подходит только к ней
+MODEL_ARG = re.compile(r"--model[ =](\S+)")  # другая база — в аргументах обучения (дуэль, ZEP-429)
 PUSHED = re.compile(r"[Kk]ernel version (\d+)")  # «Kernel version 5 successfully pushed»
 
 SLUG = "saltic-coder"
@@ -335,10 +336,24 @@ def upload_lora(version, work):
     sys.exit(1)
 
 
-def model_name(version):
+def base_tag(train_args=""):
+    """База для имён: ibm-granite/granite-4.2-3b → granite-4.2-3b; не названа — Gemma."""
+    named = MODEL_ARG.search(train_args)
+    if not named or "gemma-4-e2b" in named[1].lower():
+        return BASE_TAG
+    return named[1].rsplit("/", 1)[-1].lower()
+
+
+def hub_repo(train_args=""):
+    """Репозиторий на Hugging Face: у каждой соперницы свой, уборка и карточка Gemma её не касаются."""
+    tag = base_tag(train_args)
+    return HF_REPO if tag == BASE_TAG else f"{HF_REPO}-{tag}"
+
+
+def model_name(version, train_args=""):
     """Имя модели в Hugging Face: проект, база, версия модели (поколение: 0.2, 0.3…), не номер
     ноутбука Kaggle — там считаются и отменённые прогоны."""
-    return f"{SLUG}-{BASE_TAG}-v{version}"
+    return f"{SLUG}-{base_tag(train_args)}-v{version}"
 
 
 def hub_path(f, name):
@@ -355,7 +370,7 @@ def release_tag(model_version):
     return f"v{model_version}" if model_version else None
 
 
-def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=()):
+def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=(), hf_repo=HF_REPO):
     """GGUF и адаптер из вывода → Hugging Face под именем name, одним коммитом с подписью прогона;
     card_row — строка версии в таблицу «Версии» README; tag — тег версии на этот коммит
     (уже был — переезжает, чтобы повторный экспорт попал в тег). want — файлы, без которых
@@ -368,7 +383,7 @@ def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=()):
     from huggingface_hub import CommitOperationAdd, HfApi  # noqa: PLC0415 — нужен только при выгрузке
 
     api = HfApi(token=token)
-    repo = f"{api.whoami()['name']}/{HF_REPO}"
+    repo = f"{api.whoami()['name']}/{hf_repo}"
     api.create_repo(repo, private=True, exist_ok=True)
     ops = [CommitOperationAdd(path_in_repo=hub_path(f, name), path_or_fileobj=f) for f in files]
     bench = next(iter(sorted(out.rglob("bench_after.json"))), None) if tag and card_row else None
@@ -494,7 +509,8 @@ def main(argv=None):
     when = time.strftime("%d.%m %H:%M UTC", time.gmtime())
     version = a.attach
     past_exams()
-    name = f"Saltic Coder v{a.model_version}" if a.model_version else "Saltic Coder"
+    rival = "" if base_tag(a.train_args) == BASE_TAG else f" · {base_tag(a.train_args)}"
+    name = f"Saltic Coder{rival} v{a.model_version}" if a.model_version else f"Saltic Coder{rival}"
     if a.attach:
         kid = (
             f"{kaggle_run.USER}/{SLUG}/{a.attach}"  # без версии Kaggle берёт последнюю — она может быть не та
@@ -554,7 +570,7 @@ def main(argv=None):
         sys.exit(1)
     label = f"{kid} (версия Kaggle {version}): {json.dumps(seen.get('after', {}), ensure_ascii=False)}"
     # без --model-version — номер ноутбука Kaggle с пометкой, чтобы не спутать с версией модели
-    name = model_name(a.model_version or f"kaggle{version}")
+    name = model_name(a.model_version or f"kaggle{version}", a.train_args)
     chart = charts.draw(charts.parse(unmangle(log.stdout)), a.out / "charts" / f"{name}.png", name)
     after = seen.get("after")
     row = None
@@ -568,6 +584,7 @@ def main(argv=None):
         tag=release_tag(a.model_version),
         card_row=row,
         want=card.expected(name, a.train_args),
+        hf_repo=hub_repo(a.train_args),
     )
     repo, lost = hub or (None, [])
     if lost:
