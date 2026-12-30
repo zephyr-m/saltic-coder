@@ -238,7 +238,8 @@ def fit(model, lora, train, held, pad, a, device):
 
 def rehearse(tokenizer, a):
     """Всё, что можно проверить без видеокарты и без денег: импорты, разметка и длина каждого примера."""
-    from flash_linear_attention.ops.gated_delta_rule import chunk_gated_delta_rule  # noqa: F401, PLC0415
+    from fla.modules.causal_conv1d import causal_conv1d  # noqa: F401, PLC0415
+    from fla.ops.gated_delta_rule import chunk_gated_delta_rule  # noqa: F401, PLC0415
     from nemo_automodel.components.models.dory2.model import Dory2ForCausalLM  # noqa: F401, PLC0415
     from peft import get_peft_model  # noqa: F401, PLC0415
 
