@@ -1,0 +1,77 @@
+name: vast
+# Обучение NVIDIA Dory 2.0 на Saltic на арендованной карте Vast.ai (ZEP-429). Платно: деньги со счёта Vast.
+# Кнопка: Actions → vast → Run workflow. look — только посмотреть карты и цены, бесплатно.
+# Секреты: VAST_API_KEY; HF_TOKEN и Телеграм — те же, что у saltic-coder.
+on:
+  workflow_dispatch:
+    inputs:
+      look:
+        description: Только показать карты и цены, ничего не арендовать
+        type: boolean
+        default: true
+      train_args:
+        description: Доп. аргументы saltic_coder.dory (например --loops 2 --lr 1e-4)
+        default: ""
+      model_version:
+        description: Версия модели на Hugging Face
+        default: "0.1"
+      max_hour:
+        description: Дороже за час карту не брать, $
+        default: "2.6"
+      max_usd:
+        description: Больше за прогон не тратить, $
+        default: "2.8"
+permissions:
+  contents: read
+  issues: write
+concurrency: vast  # вторая карта одновременно не нужна
+jobs:
+  dory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    env:
+      VAST_API_KEY: ${{ secrets.VAST_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q huggingface_hub matplotlib six
+      - name: Карты и цены
+        run: python -m saltic_coder.vast --look
+      - name: Данные и пакет NVIDIA (бесплатно, до аренды)
+        if: ${{ !inputs.look }}
+        run: |
+          mkdir -p work && cd work
+          for r in saltic saltic-soft saltic-registry; do git clone -q --depth 1 "https://github.com/zephyr-m/$r.git"; done
+          chmod +x saltic/bootstrap/saltic
+          pip wheel -q --no-deps -w . "git+https://github.com/NVIDIA-NeMo/Automodel.git@81f606b"
+          cd ..
+          python -m saltic_coder.bench --self-test --compiler work/saltic/bootstrap/saltic --saltic-home work/saltic
+          python -m saltic_coder.collect --repos work/saltic work/saltic-soft work/saltic-registry --out work/data --programs-repeat 3
+          ls -la work
+      - name: Обучение на Vast.ai
+        if: ${{ !inputs.look }}
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TRAIN_ARGS: ${{ inputs.train_args }}
+          MODEL_VERSION: ${{ inputs.model_version }}
+          MAX_HOUR: ${{ inputs.max_hour }}
+          MAX_USD: ${{ inputs.max_usd }}
+        run: |
+          python -m saltic_coder.vast --work work --out vast-out --train-args="$TRAIN_ARGS" \
+            --model-version "$MODEL_VERSION" --max-hour "$MAX_HOUR" --max-usd "$MAX_USD"
+      - name: Уборка карт (даже после сбоя)
+        if: ${{ always() && !inputs.look }}
+        run: python -m saltic_coder.vast --cleanup
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && !inputs.look }}
+        with:
+          name: vast-out
+          path: |
+            vast-out/
+            !vast-out/lora/**
