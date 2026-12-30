@@ -59,6 +59,17 @@ def tasks_dataset(path=bench.PROGRAMS, repairs=bench.PROGRAMS.parent / "repairs.
     return Dataset.from_list(rows)
 
 
+def plain_prompts(ds):
+    """Granite и другие базы ждут вопрос строкой, а не списком частей, как Gemma (ZEP-429)."""
+
+    def flat(row):
+        return {
+            "prompt": [{"role": m["role"], "content": m["content"][0]["text"]} for m in row["prompt"]],
+        }
+
+    return Dataset.from_list([row | flat(row) for row in ds])
+
+
 def practice_dataset(rows):
     """Постановки стажировки → подсказки для GRPO; tests — скрытая от модели программа проверки."""
     return Dataset.from_list(
@@ -165,7 +176,7 @@ class Clock(TrainerCallback):
             print(f"  {self.where} · шаг {state.global_step} · " + " · ".join(parts), flush=True)
 
 
-def config(a, out):
+def config(a, out, gemma=True):
     """GRPOConfig из того, что эта версия trl умеет: имена полей между версиями меняются."""
     want = {
         "learning_rate": a.lr,
@@ -190,6 +201,10 @@ def config(a, out):
         "fp16": False,
     }
     known = set(inspect.signature(GRPOConfig.__init__).parameters)
+    if not gemma:  # без размышлений, как в обычном обучении и бенче
+        if "chat_template_kwargs" not in known:
+            raise SystemExit("эта версия trl не умеет выключать размышления (chat_template_kwargs)")
+        want["chat_template_kwargs"] = {"enable_thinking": False}
     dropped = sorted(set(want) - known)
     if dropped:
         print(f"  · этой версии trl не нужны: {', '.join(dropped)}", flush=True)
@@ -206,7 +221,7 @@ def chunks(total, every):
     return out
 
 
-def run(model, tokenizer, a, note=print, replay=None):
+def run(model, tokenizer, a, note=print, replay=None, gemma=True):
     """Самообучение порциями; между порциями replay(номер) — повтор старого (ZEP-162).
     Время повтора входит в общий бюджет --grpo-minutes."""
     pool = None
@@ -221,6 +236,8 @@ def run(model, tokenizer, a, note=print, replay=None):
         note("стажировка: условие по-русски, тесты скрыты; сначала лёгкие, выученное больше не даём")
     else:
         ds = tasks_dataset()
+        if not gemma:
+            ds = plain_prompts(ds)
         total = len(ds)
         fixes = sum("~" in i for i in ds["task_id"])
         note(f"из них починок по настоящей ошибке компилятора: {fixes}")
@@ -243,11 +260,13 @@ def run(model, tokenizer, a, note=print, replay=None):
         note(f"{where} · начинаю порцию на {min(minutes, left):.0f} мин")
         if pool:
             ds = practice_dataset(pool.pick(PORTION))
+            if not gemma:
+                ds = plain_prompts(ds)
         trainer = GRPOTrainer(
             model=model,
             processing_class=tokenizer,
             reward_funcs=[judge],
-            args=config(a, a.out / "grpo"),
+            args=config(a, a.out / "grpo", gemma),
             train_dataset=ds.shuffle(seed=3407 + i),
             callbacks=[Clock(min(minutes, left), where)],
         )

@@ -360,6 +360,13 @@ def main(argv=None):
     model, tokenizer = FastModel.from_pretrained(
         model_name=str(source), dtype=None, max_seq_length=a.max_seq, load_in_4bit=a.allow_quantization
     )
+    # адаптер прошлых прогонов мог запомнить сжатую базу: проверяем, что пришло на самом деле
+    if not a.allow_quantization and getattr(model.config, "quantization_config", None):
+        raise SystemExit("база загрузилась сжатой, а сжатие запрещено — обучение не начинаю")
+    note(
+        f"точность базы: {getattr(model.config, 'dtype', None) or model.dtype}, без сжатия: "
+        f"{'нет' if a.allow_quantization else 'да'}"
+    )
     tokenizer = prepare_chat(tokenizer, base_name)  # без режима размышлений
     note(f"занято памяти видеокарты: {torch.cuda.memory_allocated() / 2**30:.1f} ГБ")
 
@@ -423,7 +430,7 @@ def main(argv=None):
             if a.replay_every:  # эталоны повторяем вместе со старым
                 old = concatenate_datasets([old, fresh])
 
-        stats = grpo.run(model, tokenizer, a, note, replay=again)
+        stats = grpo.run(model, tokenizer, a, note, replay=again, gemma=is_gemma(tokenizer))
         if a.practice:
             probe(model, tokenizer, a, "после самообучения")
     else:

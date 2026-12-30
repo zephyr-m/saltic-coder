@@ -760,6 +760,17 @@ def test_telegram_failure_does_not_break_run(monkeypatch):
     assert launch.telegram("итог", env={"TELEGRAM_BOT_TOKEN": "T", "TELEGRAM_CHAT_ID": "1"}) is False
 
 
+def test_grpo_prompts_for_other_bases():
+    # Given задачи самообучения, When база не Gemma, Then вопрос — строка, а размышления выключены.
+    pytest.importorskip("trl")
+    from saltic_coder import grpo  # noqa: PLC0415
+
+    ds = grpo.tasks_dataset()
+    flat = grpo.plain_prompts(ds)
+    assert len(flat) == len(ds) and flat[0]["expected"] == ds[0]["expected"]
+    assert flat[0]["prompt"][0]["content"] == ds[0]["prompt"][0]["content"][0]["text"]
+
+
 def test_grpo_chunks_for_replay():
     # Given 150 мин и повтор каждые 20, When план, Then порции по 20 и хвост; без повтора — одна порция.
     pytest.importorskip("trl")
