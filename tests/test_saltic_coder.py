@@ -667,6 +667,30 @@ def test_telegram_sends_new_picture_after_each_portion(monkeypatch, tmp_path):
     assert calls[2:] == [("sendMessage", "❌ Saltic Coder v9\nупал", False)]
 
 
+def test_plain_training_tells_stages_and_checks(monkeypatch):
+    # Given обычное обучение без порций, When новый этап или проверка, Then по одному сообщению, без повторов.
+    told = []
+    monkeypatch.setattr(launch, "telegram", lambda text, *a, **k: told.append(text))
+    progress = launch.Progress("прогон", env={}, name="Saltic Coder v9")
+    log = (
+        "ЭТАП 5/6 · обучение  (с начала 8.6 мин)\n  этап 5/6 · шаг 10/752 (1%) · loss 0.8464 · сила шага 2\n"
+    )
+    progress("running", log)
+    progress("running", log)
+    assert told == ["▶️ Saltic Coder v9\nЭтап 5 из 6: обучение"]
+    log += "  этап 5/6 · шаг 100/752 (13%) · loss 0.4 · сила шага 1\n"
+    log += "  ✔ ПРОВЕРКА на eval · этап 5/6 · шаг 100/752 (13%) · eval_loss 0.4540\n"
+    progress("running", log)
+    progress("running", log)
+    assert len(told) == 2
+    assert "13%, шаг 100 из 752" in told[1] and "0,45, первая проверка" in told[1]
+    log += "  ✔ ПРОВЕРКА на eval · этап 5/6 · шаг 200/752 (27%) · eval_loss 0.4100 ↓ лучше\n"
+    progress("running", log)
+    assert "0,41, было 0,45, стало лучше" in told[2]
+    progress("running", log + "ЭТАП 6/6 · бенч после и сохранение  (с начала 99 мин)\n")
+    assert told[3:] == ["▶️ Saltic Coder v9\nЭтап 6 из 6: бенч и файл модели"]
+
+
 def test_photo_goes_as_multipart(tmp_path):
     png = tmp_path / "x.png"
     png.write_bytes(b"\x89PNG")

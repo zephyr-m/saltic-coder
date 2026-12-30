@@ -90,6 +90,7 @@ class Progress:
         self.last = 0.0
         self.measured = set()  # какие замеры переноса уже ушли
         self.log, self.sent = "", 0  # последний лог и сколько порций уже показано в Телеграме
+        self.stage = self.checked = 0  # о каком этапе и скольких проверках обычного обучения уже сказано
         if self.token and self.repo:
             run = (
                 f"{env.get('GITHUB_SERVER_URL', '')}/{self.repo}/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
@@ -163,6 +164,7 @@ class Progress:
             if name not in self.measured:
                 self.measured.add(name)
                 self.event(f"🔬 {self.name}\nзамер {name}: {result}")
+        self.steps()
         done = max(dashboard.portions(self.log), default=0)
         if done > self.sent:
             stage, share, _ = brief.position(self.log)
@@ -170,6 +172,21 @@ class Progress:
             text = f"🐣 {self.name}\nпорция {done} закончена, пройдено {share:.0%} обучения"
             if self.picture(text, silent=False):
                 self.sent = done
+
+    def steps(self):
+        """Обычное обучение: новый этап и каждая проверка на незнакомых файлах. У самообучения — порции."""
+        if "самообучение с компилятором" in self.log:
+            return
+        stage, _, _ = brief.position(self.log)
+        checked, text = brief.checkup(self.log)
+        if checked > self.checked:
+            self.checked = checked
+            if stage == 5:  # сводка сама говорит, какой этап
+                self.stage = stage
+                self.event(f"🐣 {self.name}\n{text}")
+        if stage > self.stage:
+            self.stage = stage
+            self.event(f"▶️ {self.name}\nЭтап {stage} из {len(brief.STEPS)}: {brief.STEPS[stage - 1]}")
 
     def picture(self, text, silent):
         """Дашборд с подписью новым сообщением; True — дошло. Рисовать нечего или сбой — False."""

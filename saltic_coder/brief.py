@@ -16,6 +16,8 @@ GRPO = re.compile(r"шаг (\d+) · осталось ~(\d+) мин")
 REPLAY = 4  # мин на повтор старого между порциями (замер v0.5: 3–4)
 MINUTES = re.compile(r"· время: (\d+)(?:\.\d+)? мин; бенч")
 SFT = re.compile(r"шаг (\d+)/(\d+) \((\d+)%\)")
+LOSS = re.compile(r"этап 5/6 · шаг \d+/\d+ \(\d+%\) · loss ([\d.]+)")
+CHECK = re.compile(r"ПРОВЕРКА на eval · этап 5/6 · шаг (\d+)/(\d+) \((\d+)%\) · eval_loss ([\d.]+)")
 JUDGE = re.compile(r"решено (\d+)/(\d+) · собралось (\d+)/(\d+)")
 POOL = re.compile(
     r"стажировка: всегда решает (\d+), иногда (\d+), никогда (\d+), ещё не видела (\d+)"
@@ -128,6 +130,32 @@ def position(log):
         marks = BENCH.findall(part)
         return n, len(marks) / TASKS, f"бенч: задача {len(marks)}/{TASKS}, решено {marks.count('✓')}"
     return n, None, ""
+
+
+def number(x):
+    return f"{float(x):.2f}".replace(".", ",")
+
+
+def checkup(log):
+    """Обычное обучение, последняя проверка на незнакомых файлах → (сколько их было, текст); нет — (0, "")."""
+    checks = list(CHECK.finditer(log))
+    if not checks:
+        return 0, ""
+    step, total, share, now = checks[-1].groups()
+    lines = [f"Этап 5 из {len(STEPS)}: обучение, {share}%, шаг {step} из {total}"]
+    if losses := LOSS.findall(log[: checks[-1].start()]):
+        recent = [float(x) for x in losses[-5:]]  # одна запись прыгает, средняя по пяти — нет
+        first = f", в начале была {number(losses[0])}" if len(losses) > 1 else ""
+        lines.append(f"Ошибка на обучении: {number(sum(recent) / len(recent))}{first}")
+    if len(checks) == 1:
+        was = "первая проверка"
+    else:
+        past = checks[-2].group(4)
+        way = "лучше" if float(now) < float(past) else "хуже, возможно, начала зубрить"
+        was = f"было {number(past)}, стало {way}"
+    lines.append(f"Ошибка на незнакомых файлах: {number(now)}, {was}")
+    lines.append(f"Дальше: {STEPS[5]}, потом {LAST}")
+    return len(checks), "\n".join(lines)
 
 
 def render(title, status, log, now=None):
