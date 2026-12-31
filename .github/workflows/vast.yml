@@ -1,4 +1,5 @@
 name: vast
+run-name: vast ${{ inputs.model_version }}${{ inputs.look && ' цены' || '' }}${{ inputs.ticket && format(' №{0}', inputs.ticket) }}
 # Обучение NVIDIA Dory 2.0 на Saltic на арендованной карте Vast.ai (ZEP-429). Платно: деньги со счёта Vast.
 # Кнопка: Actions → vast → Run workflow. look — только посмотреть карты и цены, бесплатно.
 # Секреты: VAST_API_KEY; HF_TOKEN и Телеграм — те же, что у saltic-coder.
@@ -19,6 +20,9 @@ on:
       model_version:
         description: Версия модели на Hugging Face
         default: "full-v0.1"
+      ticket:
+        description: Номер запуска от пульта; руками не заполнять
+        default: ""
 permissions:
   contents: read
   issues: write

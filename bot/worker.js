@@ -1,5 +1,9 @@
 // Пульт обучения в Телеграме: кнопки → GitHub Actions → Kaggle. Сам ничего не учит и чисел не хранит:
-// они в saltic_coder/config.toml. Работает на Cloudflare Workers, просыпается от нажатия и раз в 10 минут.
+// они в saltic_coder/config.toml. Кто учится и чья очередь, решает судья (judge.js). Работает на Cloudflare Workers, просыпается от нажатия и раз в 10 минут.
+import { Judge, newer, next } from "./judge.js";
+
+export { Judge };
+
 const REPO = "zephyr-m/saltic-coder";
 const HF = "https://huggingface.co";
 const BUSY = ["queued", "in_progress", "waiting", "requested", "pending"];
@@ -22,7 +26,7 @@ const BACK = row(["Назад", "menu"]);
 
 async function json(url, init) {
   const got = await fetch(url, init);
-  if (!got.ok) throw new Error(`${new URL(url).host} ответил ${got.status}`);
+  if (!got.ok) throw Object.assign(new Error(`${new URL(url).host} ответил ${got.status}`), { status: got.status });
   return got.status === 204 ? null : got.json();
 }
 
@@ -43,17 +47,14 @@ const telegram = (env, method, body) =>
     body: JSON.stringify(body),
   });
 
-// Последние прогоны обучения; занято — если хоть один не закончен (и платный тоже).
+// Последние прогоны обучения, свежие первыми; занято — если хоть один не закончен (и платный тоже).
 async function runs(env) {
   const all = await Promise.all(
-    ["saltic-coder.yml", "vast.yml"].map((f) => github(env, `actions/workflows/${f}/runs?per_page=5`)),
+    ["saltic-coder.yml", "vast.yml"].map((f) => github(env, `actions/workflows/${f}/runs?per_page=10`)),
   );
-  const list = all.flatMap((x) => x.workflow_runs);
-  return { busy: list.find((r) => BUSY.includes(r.status)), last: all[0].workflow_runs[0] };
+  const list = all.flatMap((x) => x.workflow_runs).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  return { list, busy: list.find((r) => BUSY.includes(r.status)), last: list[0] };
 }
-
-const order = (tag) => tag.match(/\d+/g).map(Number);
-const newer = (a, b) => order(b)[0] - order(a)[0] || order(b)[1] - order(a)[1];
 
 // Полные версии модели на Hugging Face, свежая первой. Репозитория ещё нет — пусто.
 async function versions(model) {
@@ -79,12 +80,6 @@ async function notebook(model, tag) {
   const found = commits.map((c) => c.title.match(/версия Kaggle (\d+)/)).find(Boolean);
   if (!found) throw new Error(`у ${tag} не найден номер ноутбука Kaggle`);
   return found[1];
-}
-
-function next(tags) {
-  if (!tags.length) return "full-v0.1";
-  const [major, minor] = order(tags[0]);
-  return `full-v${major}.${minor + 1}`;
 }
 
 // Число из config.toml в main: раздел и имя. Не прочиталось — запуска не будет, своего значения бот не подставит.
@@ -121,11 +116,11 @@ async function pick(model) {
 }
 
 // Что именно уйдёт в GitHub. Одна и та же сборка и для сводки, и для запуска.
-export async function plan(model, stage) {
+export async function plan(model, stage, version) {
   const { name, args, paid, wait } = MODELS[model];
   if (wait) throw new Error(wait);
   const tags = await versions(model);
-  const version = next(tags);
+  version ??= next(tags[0]);
   if (paid) {
     if (stage !== "base") throw new Error(`${name}: самообучения пока нет`);
     const usd = (await setting("vast", "max_usd")).toFixed(2).replace(".", ",");
@@ -150,30 +145,88 @@ async function confirm(model, stage) {
   const p = await plan(model, stage);
   return {
     text: `${p.name} ${p.version}, ${STAGES[stage]}\n${p.lines.join("\n")}`,
-    keys: [row([p.paid ? "Запустить за деньги" : "Запустить", `go:${model}:${stage}:${p.version}`], ["Отмена", "menu"])],
+    keys: [row([p.paid ? "Запустить за деньги" : "Запустить", `go:${model}:${stage}:${p.version}:${crypto.randomUUID().slice(0, 8)}`], ["Отмена", "menu"])],
   };
 }
 
-// Запуск. Второе нажатие подряд и занятый Kaggle отсекаются до GitHub.
-async function launch(env, model, stage, seen) {
-  const { busy } = await runs(env);
-  if (busy) return { ok: false, text: `Не запускаю, уже идёт: ${busy.display_title}` };
-  if (await env.STATE.get("lock")) return { ok: false, text: "Уже запускаю, подожди пару минут" };
-  await env.STATE.put("lock", "1", { expirationTtl: 180 });
+const court = (env) => env.JUDGE.get(env.JUDGE.idFromName("пульт"));
+const state = async (env) => (await court(env).fetch("https://judge/")).json();
+const WAIT = 15 * 60_000; // дольше GitHub прогон не прячет: не появился — значит, не запустился
+
+// Номер запуска стоит в конце имени прогона: по нему прогон узнают, а не по месту в списке.
+const own = (run, token) => run.display_title?.match(/№(\d+)$/)?.[1] === String(token);
+
+function fate(cur, list, seen, now) {
+  if (!cur) return "free";
+  const mine = list.filter((r) => own(r, cur.token));
+  if (mine.some((r) => BUSY.includes(r.status))) return "act";
+  const out = seen[cur.model] && newer(seen[cur.model], cur.version) <= 0; // эта версия или новее уже выложена
+  if (mine.some((r) => r.conclusion === "success") && out) return "ok";
+  if (mine.some((r) => r.conclusion !== "success")) return "bad";
+  // не появился или передал слежку следующему прогону, а того ещё не видно
+  const since = Math.max(cur.at, ...mine.map((r) => Date.parse(r.updated_at)));
+  return now - since > WAIT ? "lost" : "wait";
+}
+
+// Взгляд наружу → решение судьи → запуск, если судья дал место. Только здесь прогоны и запускаются.
+async function hear(env, ask) {
+  const { cur } = await state(env);
+  const ids = Object.keys(MODELS);
+  const [{ list }, tags] = await Promise.all([runs(env), Promise.all(ids.map(versions))]);
+  const seen = Object.fromEntries(ids.map((id, i) => [id, tags[i][0]]));
+  const looked = {
+    seen,
+    token: cur?.token ?? 0,
+    fate: fate(cur, list, seen, Date.now()),
+    foreign: list.some((r) => BUSY.includes(r.status) && !(cur && own(r, cur.token))),
+    fresh: ids.filter((id) => !MODELS[id].paid && !MODELS[id].wait),
+  };
+  const got = await rule(env, { ...ask, ...looked });
+  if (got.job) await dispatch(env, got.job, looked);
+  return got;
+}
+
+async function rule(env, ask) {
+  const got = await (await court(env).fetch("https://judge/", { method: "POST", body: JSON.stringify(ask) })).json();
+  for (const { what, run } of got.news) await tell(env, what, run).catch(() => {}); // сбой сообщения запуску не мешает
+  return got;
+}
+
+async function tell(env, what, run) {
+  const who = run && `${MODELS[run.model].name} ${run.version}`;
+  if (what === "lost") await say(env, `⚠️ ${who}: запуск пропал, на GitHub его нет. Место свободно`);
+  if (what === "fell") await say(env, `🏟 Раунд остановлен: ${who} не дошла до конца`);
+  if (what === "finished") await say(env, `Раунд закончен\n\n${(await table()).text}`);
+}
+
+const say = (env, text) => telegram(env, "sendMessage", { chat_id: env.TELEGRAM_CHAT_ID, text });
+
+async function dispatch(env, job, looked) {
+  let sent = false;
   try {
-    const p = await plan(model, stage);
-    // старые сводки остаются в чате: кнопка из вчерашней не должна запустить уже другую версию
-    if (seen && seen !== p.version) {
-      await env.STATE.delete("lock");
-      return { ok: false, text: `Эта кнопка от ${seen}, она уже есть. Открой модель заново, следующая — ${p.version}` };
-    }
-    const body = JSON.stringify({ ref: "main", inputs: p.inputs });
+    const p = await plan(job.model, job.stage, job.version);
+    const body = JSON.stringify({ ref: "main", inputs: { ...p.inputs, ticket: String(job.token) } });
+    sent = true;
     await github(env, `actions/workflows/${p.workflow}/dispatches`, { method: "POST", body });
-    return { ok: true, text: `🚀 ${p.name} ${p.version}, ${STAGES[stage]}: отправлено в GitHub` };
   } catch (e) {
-    await env.STATE.delete("lock");
+    // GitHub точно не принял — место сразу свободно. Не ответил — ждём: прогон мог и начаться.
+    if (!sent || (e.status >= 400 && e.status < 500))
+      await rule(env, { ...looked, kind: "tick", token: job.token, fate: "bad", foreign: true });
     throw e;
   }
+  if (job.by === "arena")
+    await say(env, `🚀 ${MODELS[job.model].name} ${job.version}, арена: отправлено в GitHub`).catch(() => {});
+}
+
+async function launch(env, model, stage, version, id) {
+  if (!id) return "Эта кнопка из старого меню. Открой модель заново";
+  const p = await plan(model, stage, version); // чего-то не хватает — узнаём до того, как занять место
+  const { refused } = await hear(env, { kind: "go", id, model, stage, version });
+  if (!refused) return `🚀 ${p.name} ${version}, ${STAGES[stage]}: отправлено в GitHub`;
+  if (refused === "used") return "Эта кнопка уже сработала. Открой модель заново";
+  if (refused === "stale") return `Версия ${version} уже есть. Открой модель заново`;
+  const { busy } = await runs(env);
+  return `Не запускаю, уже идёт: ${busy?.display_title ?? "прошлый запуск, GitHub его сейчас покажет"}`;
 }
 
 async function table() {
@@ -194,57 +247,25 @@ async function table() {
   return { text: `🏟 Арена, полный размер\n${lines.join("\n")}`, fresh };
 }
 
-const queue = async (env) => JSON.parse((await env.STATE.get("queue")) || "[]");
-
 async function arena(env) {
-  const [{ text, fresh }, waiting] = await Promise.all([table(), queue(env)]);
+  const [{ text, fresh }, { round, queue }] = await Promise.all([table(), state(env)]);
   const names = (ids) => ids.map((id) => MODELS[id].name).join(", ");
-  if (waiting.length)
-    return { text: `${text}\n\nРаунд идёт, ждут: ${names(waiting)}`, keys: [row(["Остановить раунд", "stop"]), BACK] };
+  if (round)
+    return { text: `${text}\n\nРаунд идёт${queue.length ? `, ждут: ${names(queue)}` : ", последняя модель"}`, keys: [row(["Остановить раунд", "stop"]), BACK] };
   const keys = fresh.length ? [row([`Запустить раунд: ${names(fresh)}`, "round"])] : [];
   return { text: fresh.length ? text : `${text}\n\nНовых участников нет`, keys: [...keys, BACK] };
 }
 
-async function round(env) {
-  const { fresh } = await table();
-  await env.STATE.put("queue", JSON.stringify(fresh));
-  await env.STATE.delete("racing");
-  await advance(env);
-  return arena(env);
-}
-
-// Раз в 10 минут: Kaggle свободен — следующий из очереди. Прошлый участник упал — раунд стоит.
+// Раз в 10 минут: прошлый запуск закончился — судья освобождает место и пускает следующего из очереди.
 export async function advance(env) {
-  const waiting = await queue(env);
-  const racing = await env.STATE.get("racing");
-  if (!waiting.length && !racing) return;
-  const { busy, last } = await runs(env);
-  if (busy || (await env.STATE.get("lock"))) return;
-  const say = (text) => telegram(env, "sendMessage", { chat_id: env.TELEGRAM_CHAT_ID, text });
-  if (racing && last?.conclusion !== "success") {
-    await env.STATE.delete("queue");
-    await env.STATE.delete("racing");
-    await say(`🏟 Раунд остановлен: ${MODELS[racing].name} не дошла до конца\n${last?.html_url ?? ""}`);
-    return;
-  }
-  if (!waiting.length) {
-    await env.STATE.delete("racing");
-    await say(`Раунд закончен\n\n${(await table()).text}`);
-    return;
-  }
-  const [model, ...rest] = waiting;
-  const got = await launch(env, model, "base");
-  if (!got.ok) return;
-  await env.STATE.put("queue", JSON.stringify(rest));
-  await env.STATE.put("racing", model);
-  await say(got.text);
+  const { cur, round } = await state(env);
+  if (cur || round) await hear(env, { kind: "tick" });
 }
 
-// Задача GitHub, где launch.py ведёт сводку именно этого прогона: она заведена после его старта.
-// Просто «последняя открытая» не годится: от оборванного прогона остаётся открытой чужая.
+// Задача GitHub, где launch.py ведёт сводку именно этого прогона: в ней стоит ссылка на него.
 async function diary(env, run) {
-  const [issue] = await github(env, "issues?labels=saltic-coder&state=all&per_page=1");
-  return issue && (!run || Date.parse(issue.created_at) >= Date.parse(run.created_at)) ? issue : null;
+  const issues = await github(env, "issues?labels=saltic-coder&state=all&per_page=10");
+  return issues.find((i) => i.body?.trim().endsWith(`/actions/runs/${run?.id}`));
 }
 
 // Живая сводка прогона.
@@ -288,7 +309,7 @@ export function digest(tail) {
 async function log(env) {
   const keys = [row(["Обновить", "log"]), BACK];
   const { busy, last } = await runs(env);
-  const issue = await diary(env, busy);
+  const issue = await diary(env, busy ?? last);
   const notes = issue ? await github(env, `issues/${issue.number}/comments?per_page=100`) : [];
   const note = notes.findLast((n) => n.body.includes("\n```\n\n```\n"));
   if (!note) return { text: "Лога пока нет: прогон ещё не начал писать", keys };
@@ -308,19 +329,16 @@ async function log(env) {
 }
 
 export async function press(env, data) {
-  const [what, model, stage, seen] = data.split(":");
+  const [what, model, stage, version, id] = data.split(":");
   if (model && (!Object.hasOwn(MODELS, model) || (stage && !Object.hasOwn(STAGES, stage)))) return menu(env);
   if (what === "m") return pick(model);
   if (what === "s") return confirm(model, stage);
-  if (what === "go") return { text: (await launch(env, model, stage, seen)).text, keys: [row(["Что сейчас идёт", "now"]), BACK] };
+  if (what === "go") return { text: await launch(env, model, stage, version, id), keys: [row(["Что сейчас идёт", "now"]), BACK] };
   if (what === "arena") return arena(env);
   if (what === "log") return log(env);
-  if (what === "round") return round(env);
-  if (what === "stop") {
-    await env.STATE.delete("queue");
-    await env.STATE.delete("racing");
-    return { text: "Раунд остановлен. Кто уже учится, доучится.", keys: [BACK] };
-  }
+  if (what === "round" || what === "stop") await hear(env, { kind: what });
+  if (what === "round") return arena(env);
+  if (what === "stop") return { text: "Раунд остановлен. Кто уже учится, доучится.", keys: [BACK] };
   return what === "now" ? now(env) : menu(env);
 }
 

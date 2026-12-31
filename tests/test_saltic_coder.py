@@ -853,9 +853,10 @@ def test_long_run_hands_watch_to_next_job(monkeypatch):
         launch.urllib.request, "urlopen", lambda r, timeout: sent.append(r) or io.BytesIO(b"")
     )
     a = mock.Mock(train_args="--practice", from_version="19", model_version="0.6")
-    assert launch.watch_on("21", a, {"GITHUB_REPOSITORY": "z/s", "GITHUB_TOKEN": "T"})
+    assert launch.watch_on("21", a, {"GITHUB_REPOSITORY": "z/s", "GITHUB_TOKEN": "T", "TICKET": "7"})
     inputs = json.loads(sent[0].data)["inputs"]
     assert (inputs["attach"], inputs["model_version"], inputs["from_version"]) == ("21", "0.6", "19")
+    assert inputs["ticket"] == "7"  # тот же запуск: по номеру его узнаёт пульт
 
 
 def test_harness_brings_its_own_io():

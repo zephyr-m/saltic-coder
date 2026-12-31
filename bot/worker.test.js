@@ -1,23 +1,33 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import bot, { advance, plan, press } from "./worker.js";
+import bot, { advance, Judge, plan, press } from "./worker.js";
 
 let world, sent, dispatched, env;
-const store = () => {
-  const m = new Map();
-  return { get: async (k) => m.get(k) ?? null, put: async (k, v) => void m.set(k, v), delete: async (k) => void m.delete(k) };
+// Судья как у Cloudflare: один на всех, запросы к нему по очереди
+const bench = () => {
+  const kept = new Map();
+  const judge = new Judge({ storage: { get: async (k) => structuredClone(kept.get(k)), put: async (k, v) => void kept.set(k, structuredClone(v)) } });
+  let turn = Promise.resolve();
+  const ask = (url, init) => (turn = turn.then(() => judge.fetch(new Request(url, init))));
+  return { idFromName: (n) => n, get: () => ({ fetch: ask }), kept };
 };
+const run = (id, token, status, more = {}) => ({
+  id, status, conclusion: null, display_title: `прогон ${id}${token ? ` №${token}` : ""}`, html_url: `u${id}`,
+  created_at: new Date(1e12 + id * 1000).toISOString(), updated_at: new Date().toISOString(), ...more,
+});
+const fresh = async (stage) => (await press(env, stage)).keys[0][0].callback_data; // «Запустить» из новой сводки
 const reply = (body, status = 200) => new Response(status === 204 ? null : typeof body === "string" ? body : JSON.stringify(body), { status });
 
 beforeEach(() => {
   world = { runs: [], tags: { "saltic-coder": ["v0.7", "full-v0.1"] }, solved: { "full-v0.1": 24 }, config: "[selfstudy]   # сам\nminutes = 150  # длится\n\n[replay]\nminutes = 9\n\n[vast]\nmax_usd = 2.8   # потолок\n" };
   sent = [];
   dispatched = [];
-  env = { TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "7", GITHUB_TOKEN: "g", WEBHOOK_SECRET: "s", STATE: store() };
+  env = { TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "7", GITHUB_TOKEN: "g", WEBHOOK_SECRET: "s", JUDGE: bench() };
   globalThis.fetch = async (url, init) => {
-    if (url.includes("/issues?")) return reply(world.note ? [{ number: 32, title: "saltic-coder: 31.12", created_at: "2026-12-31T12:00:00Z" }] : []);
+    if (url.includes("/issues?")) return reply(world.note ? [{ number: 32, title: "saltic-coder: 31.12", body: `Прогон: https://github.com/z/s/actions/runs/${world.noted}` }] : []);
     if (url.includes("/comments?")) return reply([{ body: world.note }, { body: "готово" }]);
     if (url.includes("api.telegram.org")) return sent.push([url.split("/").at(-1), JSON.parse(init.body)]), reply({ ok: true });
+    if (url.endsWith("/dispatches") && world.refuse) return reply({}, world.refuse);
     if (url.endsWith("/dispatches")) return dispatched.push([url.match(/workflows\/(.+?)\//)[1], JSON.parse(init.body).inputs]), reply("", 204);
     if (url.includes("vast.yml/runs")) return reply({ workflow_runs: [] });
     if (url.includes("/runs?")) return reply({ workflow_runs: world.runs });
@@ -59,19 +69,20 @@ test("самообучение берёт адаптер последней по
   await post(tap("s:gemma:self"));
   assert.match(sent[1][1].text, /^Gemma full-v0\.2, самообучение\nПоверх full-v0\.1, 150 минут/);
   assert.deepEqual(dispatched, []);
-  await post(tap("go:gemma:self"));
-  assert.deepEqual(dispatched, [["saltic-coder.yml", { model_version: "full-v0.2", train_args: "--grpo-minutes 150", from_version: "25" }]]);
+  await post(tap(sent[1][1].reply_markup.inline_keyboard[0][0].callback_data));
+  assert.deepEqual(dispatched, [["saltic-coder.yml", { model_version: "full-v0.2", train_args: "--grpo-minutes 150", from_version: "25", ticket: "1" }]]);
 });
 
 test("нет числа в config.toml — нет запуска", async () => {
   world.config = "[replay]\nminutes = 9\n";
-  await assert.rejects(press(env, "go:gemma:self"), /selfstudy\.minutes/);
+  await assert.rejects(press(env, "go:gemma:self:full-v0.2:a"), /selfstudy\.minutes/);
   assert.deepEqual(dispatched, []);
 });
 
 test("лог: партия одной строкой, мусора нет, сбой сверху, влезает в сообщение", async () => {
   assert.match((await press(env, "log")).text, /Лога пока нет/);
-  world.runs = [{ status: "in_progress", display_title: "saltic-coder full-v0.2 --grpo-minutes 150", created_at: "2026-12-31T11:00:00Z" }];
+  world.runs = [run(7, 1, "in_progress", { display_title: "saltic-coder full-v0.2 --grpo-minutes 150 №1" })];
+  world.noted = 7;
   const where = "  этап 5/6: 8% · порция 1: 56%";
   const lines = [
     `${where} · ⚖ судья · партия 43 · задачи range-span 4/4, reverse~named_program 0/4 · решено 4/8 · собралось 4/8`,
@@ -91,25 +102,16 @@ test("лог: партия одной строкой, мусора нет, сб�
   assert.ok((await press(env, "log")).text.length < 4096);
 });
 
-test("каждый ответ — новое сообщение; старая кнопка запуска не срабатывает", async () => {
+test("каждый ответ — новое сообщение; кнопка вышедшей версии и кнопка из старого меню не срабатывают", async () => {
   await post(tap("menu"));
   await post(tap("s:gemma:self"));
   assert.deepEqual(sent.map(([m]) => m), ["answerCallbackQuery", "sendMessage", "answerCallbackQuery", "sendMessage"]);
   const old = sent[3][1].reply_markup.inline_keyboard[0][0].callback_data;
-  assert.equal(old, "go:gemma:self:full-v0.2");
+  assert.match(old, /^go:gemma:self:full-v0\.2:\w{8}$/);
   world.tags["saltic-coder"].push("full-v0.2");
-  assert.match((await press(env, old)).text, /Эта кнопка от full-v0\.2/);
+  assert.match((await press(env, old)).text, /full-v0\.2 уже есть/);
+  assert.match((await press(env, "go:gemma:self:full-v0.3")).text, /из старого меню/);
   assert.deepEqual(dispatched, []);
-  assert.equal(await env.STATE.get("lock"), null);
-});
-
-test("сводка и лог прошлого прогона не выдаются за новый", async () => {
-  world.note = "**run**\n\n```\n▶️ 5. обучение\n```\n\n```\nшаг 1\n```";
-  world.runs = [{ status: "in_progress", display_title: "Granite", html_url: "u", created_at: "2026-12-31T11:00:00Z" }];
-  assert.match((await press(env, "log")).text, /шаг 1/);
-  world.runs[0].created_at = "2026-12-31T15:54:00Z";
-  assert.match((await press(env, "now")).text, /Только запустился/);
-  assert.match((await press(env, "log")).text, /Лога пока нет/);
 });
 
 test("v0.10 новее v0.9", async () => {
@@ -117,12 +119,48 @@ test("v0.10 новее v0.9", async () => {
   assert.equal((await plan("gemma", "base")).version, "full-v0.11");
 });
 
-test("занято или двойное нажатие — второго запуска нет", async () => {
-  await press(env, "go:granite:base");
-  assert.match((await press(env, "go:granite:base")).text, /Уже запускаю/);
-  await env.STATE.delete("lock");
-  world.runs = [{ status: "in_progress", display_title: "Gemma" }];
-  assert.match((await press(env, "go:granite:base")).text, /уже идёт: Gemma/);
+test("два нажатия сразу — один запуск", async () => {
+  const [one, two] = [await fresh("s:granite:base"), await fresh("s:granite:base")];
+  const said = await Promise.all([press(env, one), press(env, one), press(env, two)]);
+  assert.equal(dispatched.length, 1);
+  assert.equal(said.filter((v) => v.text.startsWith("🚀")).length, 1);
+});
+
+test("идёт прогон, запущенный мимо пульта, — второго нет", async () => {
+  world.runs = [run(5, null, "in_progress")];
+  assert.match((await press(env, await fresh("s:granite:base"))).text, /уже идёт: прогон 5/);
+  assert.deepEqual(dispatched, []);
+});
+
+test("прогон упал — старая кнопка второй раз не срабатывает, новая работает", async () => {
+  const old = await fresh("s:dory:base");
+  await press(env, old);
+  world.runs = [run(1, 1, "completed", { conclusion: "failure" })];
+  assert.match((await press(env, old)).text, /уже сработала/);
+  assert.equal(dispatched.length, 1);
+  await press(env, await fresh("s:dory:base"));
+  assert.deepEqual(dispatched.map(([, i]) => i.ticket), ["1", "2"]);
+});
+
+test("GitHub отказал — место сразу свободно; промолчал — занято 15 минут, потом свободно", async () => {
+  world.refuse = 422;
+  await assert.rejects(press(env, await fresh("s:granite:base")));
+  world.refuse = 502;
+  await assert.rejects(press(env, await fresh("s:granite:base")));
+  world.refuse = null;
+  assert.match((await press(env, await fresh("s:granite:base"))).text, /уже идёт/);
+  env.JUDGE.kept.get("state").cur.at -= 16 * 60_000;
+  await advance(env);
+  assert.match(sent.at(-1)[1].text, /запуск пропал/);
+  assert.match((await press(env, await fresh("s:granite:base"))).text, /^🚀/);
+});
+
+test("прогон дольше 6 часов: пока слежка переходит, место занято", async () => {
+  await press(env, await fresh("s:granite:base"));
+  world.runs = [run(1, 1, "completed", { conclusion: "success" })]; // передал слежку, версии ещё нет
+  assert.match((await press(env, await fresh("s:gemma:base"))).text, /уже идёт/);
+  world.runs.unshift(run(2, 1, "in_progress"));
+  assert.match((await press(env, await fresh("s:gemma:base"))).text, /уже идёт: прогон 2/);
   assert.equal(dispatched.length, 1);
 });
 
@@ -131,15 +169,14 @@ test("Dory: цена видна до запуска, самообучения н
   assert.match(view.text, /потолок \$2,80/);
   assert.equal(view.keys[0][0].text, "Запустить за деньги");
   await assert.rejects(plan("dory", "self"));
-  await press(env, "go:dory:base");
-  assert.deepEqual(dispatched, [["vast.yml", { look: "false", rehearse: "false", model_version: "full-v0.1" }]]);
+  await press(env, view.keys[0][0].callback_data);
+  assert.deepEqual(dispatched, [["vast.yml", { look: "false", rehearse: "false", model_version: "full-v0.1", ticket: "1" }]]);
 });
 
 test("SmolLM не запускается, пока не готова", async () => {
   assert.match((await press(env, "m:smollm")).text, /не готова/);
-  await assert.rejects(press(env, "go:smollm:base"));
+  await assert.rejects(press(env, "go:smollm:base:full-v0.1:a"));
   assert.deepEqual(dispatched, []);
-  assert.equal(await env.STATE.get("lock"), null);
 });
 
 test("раунд: бесплатные новички по очереди, Dory не трогает, в конце таблица", async () => {
@@ -148,11 +185,10 @@ test("раунд: бесплатные новички по очереди, Dory 
   assert.equal(view.keys[0][0].text, "Запустить раунд: Granite");
   await press(env, "round");
   assert.deepEqual(dispatched.map(([f]) => f), ["saltic-coder.yml"]);
-  world.runs = [{ status: "in_progress", display_title: "Granite" }];
-  await env.STATE.delete("lock");
-  await advance(env);
+  world.runs = [run(1, 1, "in_progress")];
+  await Promise.all([advance(env), advance(env), press(env, "round")]);
   assert.equal(dispatched.length, 1);
-  world.runs = [{ status: "completed", conclusion: "success" }];
+  world.runs = [run(1, 1, "completed", { conclusion: "success" })];
   world.tags["saltic-coder-granite-4.2-3b"] = ["full-v0.1"];
   await advance(env);
   assert.match(sent.at(-1)[1].text, /^Раунд закончен/);
@@ -161,12 +197,21 @@ test("раунд: бесплатные новички по очереди, Dory 
   assert.equal(sent.length, count);
 });
 
-test("участник упал — раунд стоит и говорит об этом", async () => {
+test("арена судит участника по его прогону, а не по последнему в списке", async () => {
   await press(env, "round");
-  await env.STATE.delete("lock");
-  await env.STATE.put("queue", '["gemma"]');
-  world.runs = [{ status: "completed", conclusion: "failure", html_url: "url" }];
+  world.runs = [run(9, null, "completed", { conclusion: "success" }), run(1, 1, "completed", { conclusion: "failure" })];
   await advance(env);
   assert.match(sent.at(-1)[1].text, /Раунд остановлен: Granite/);
+  assert.equal(dispatched.length, 1);
+});
+
+test("остановил раунд — таймер его не продолжает", async () => {
+  delete world.tags["saltic-coder"];
+  await press(env, "round");
+  world.runs = [run(1, 1, "in_progress")];
+  await Promise.all([press(env, "stop"), advance(env)]);
+  world.runs = [run(1, 1, "completed", { conclusion: "success" })];
+  world.tags["saltic-coder"] = ["full-v0.1"];
+  await advance(env);
   assert.equal(dispatched.length, 1);
 });

@@ -1,5 +1,5 @@
 ---------------------------- MODULE PultJudge ----------------------------
-(* Предлагаемое устройство пульта: замок, очередь и «кто сейчас учится» лежат в одном месте, у судьи
+(* Устройство пульта (bot/judge.js — действие Judge): замок, очередь и «кто сейчас учится» лежат в одном месте, у судьи
    (Cloudflare Durable Object): его решения неделимы и не устаревают. У каждого запуска свой номер,
    прогон GitHub несёт его в себе, и судят прогон только по его номеру.                           *)
 EXTENDS Naturals, Sequences, FiniteSets
@@ -91,6 +91,11 @@ Send(s) == /\ h[s].pc = "send"
                                /\ (runs[i].st \in {"hid", "act"} \/ pub[j.m] >= runs[i].v) THEN wrong \cup {"twice"} ELSE wrong
            /\ h' = [h EXCEPT ![s] = Idle]
            /\ UNCHANGED <<pub, msgs, presses, passes, stopped, judge, breaks>>
+\* GitHub точно не принял запрос: судье сразу говорят, что запуска не было
+Refuse(s) == /\ h[s].pc = "send"
+             /\ h' = [h EXCEPT ![s] = [Idle EXCEPT !.pc = "judge", !.kind = "tick", !.token = h[s].job.token,
+                                                   !.fate = "lost", !.seen = pub]]
+             /\ UNCHANGED <<runs, pub, msgs, presses, passes, stopped, wrong, judge, breaks>>
 Break(s) == /\ breaks < Crashes /\ breaks' = breaks + 1 /\ h[s].pc # "idle" /\ h' = [h EXCEPT ![s] = Idle]
             /\ UNCHANGED <<runs, pub, msgs, presses, passes, stopped, wrong, judge>>
 
@@ -107,7 +112,7 @@ Finish(i) == /\ runs[i].st = "act"
 Step(s) == Look(s) \/ Judge(s) \/ Send(s)
 World == \E i \in 1..Len(runs) : Appear(i) \/ Finish(i)
 Next == \/ \E m \in Models : Open(m)
-        \/ \E s \in Slots : Press(s) \/ Step(s) \/ Break(s)
+        \/ \E s \in Slots : Press(s) \/ Step(s) \/ Refuse(s) \/ Break(s)
         \/ Tick \/ World
 \* «пропал» когда-нибудь признаётся: 15 минут проходят
 Lost(s) == h[s].pc = "look" /\ Look(s) /\ h'[s].fate = "lost"

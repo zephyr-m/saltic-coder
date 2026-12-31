@@ -475,6 +475,7 @@ def watch_on(version, a, env=os.environ):
     """Новый job того же workflow, который следит за версией version до конца; True — запущен."""
     inputs = {"attach": version, "train_args": a.train_args}
     inputs |= {"from_version": a.from_version or "", "model_version": a.model_version or ""}
+    inputs["ticket"] = env.get("TICKET") or ""  # тот же запуск: пульт узнаёт его по номеру
     req = urllib.request.Request(
         f"https://api.github.com/repos/{env['GITHUB_REPOSITORY']}/actions/workflows/saltic-coder.yml/dispatches",
         data=json.dumps({"ref": env.get("GITHUB_REF_NAME") or "main", "inputs": inputs}).encode(),
