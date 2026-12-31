@@ -91,6 +91,18 @@ test("лог: партия одной строкой, мусора нет, сб�
   assert.ok((await press(env, "log")).text.length < 4096);
 });
 
+test("каждый ответ — новое сообщение; старая кнопка запуска не срабатывает", async () => {
+  await post(tap("menu"));
+  await post(tap("s:gemma:self"));
+  assert.deepEqual(sent.map(([m]) => m), ["answerCallbackQuery", "sendMessage", "answerCallbackQuery", "sendMessage"]);
+  const old = sent[3][1].reply_markup.inline_keyboard[0][0].callback_data;
+  assert.equal(old, "go:gemma:self:full-v0.2");
+  world.tags["saltic-coder"].push("full-v0.2");
+  assert.match((await press(env, old)).text, /Эта кнопка от full-v0\.2/);
+  assert.deepEqual(dispatched, []);
+  assert.equal(await env.STATE.get("lock"), null);
+});
+
 test("v0.10 новее v0.9", async () => {
   world.tags["saltic-coder"] = ["full-v0.9", "full-v0.10", "full-v0.2"];
   assert.equal((await plan("gemma", "base")).version, "full-v0.11");

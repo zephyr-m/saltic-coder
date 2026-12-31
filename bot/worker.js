@@ -150,18 +150,23 @@ async function confirm(model, stage) {
   const p = await plan(model, stage);
   return {
     text: `${p.name} ${p.version}, ${STAGES[stage]}\n${p.lines.join("\n")}`,
-    keys: [row([p.paid ? "Запустить за деньги" : "Запустить", `go:${model}:${stage}`], ["Отмена", "menu"])],
+    keys: [row([p.paid ? "Запустить за деньги" : "Запустить", `go:${model}:${stage}:${p.version}`], ["Отмена", "menu"])],
   };
 }
 
 // Запуск. Второе нажатие подряд и занятый Kaggle отсекаются до GitHub.
-async function launch(env, model, stage) {
+async function launch(env, model, stage, seen) {
   const { busy } = await runs(env);
   if (busy) return { ok: false, text: `Не запускаю, уже идёт: ${busy.display_title}` };
   if (await env.STATE.get("lock")) return { ok: false, text: "Уже запускаю, подожди пару минут" };
   await env.STATE.put("lock", "1", { expirationTtl: 180 });
   try {
     const p = await plan(model, stage);
+    // старые сводки остаются в чате: кнопка из вчерашней не должна запустить уже другую версию
+    if (seen && seen !== p.version) {
+      await env.STATE.delete("lock");
+      return { ok: false, text: `Эта кнопка от ${seen}, она уже есть. Открой модель заново, следующая — ${p.version}` };
+    }
     const body = JSON.stringify({ ref: "main", inputs: p.inputs });
     await github(env, `actions/workflows/${p.workflow}/dispatches`, { method: "POST", body });
     return { ok: true, text: `🚀 ${p.name} ${p.version}, ${STAGES[stage]}: отправлено в GitHub` };
@@ -298,11 +303,11 @@ async function log(env) {
 }
 
 export async function press(env, data) {
-  const [what, model, stage] = data.split(":");
+  const [what, model, stage, seen] = data.split(":");
   if (model && (!Object.hasOwn(MODELS, model) || (stage && !Object.hasOwn(STAGES, stage)))) return menu(env);
   if (what === "m") return pick(model);
   if (what === "s") return confirm(model, stage);
-  if (what === "go") return { text: (await launch(env, model, stage)).text, keys: [row(["Что сейчас идёт", "now"]), BACK] };
+  if (what === "go") return { text: (await launch(env, model, stage, seen)).text, keys: [row(["Что сейчас идёт", "now"]), BACK] };
   if (what === "arena") return arena(env);
   if (what === "log") return log(env);
   if (what === "round") return round(env);
@@ -328,9 +333,8 @@ async function answer(env, update) {
     view = { text: `❌ Не вышло: ${e.message}`, keys: [BACK] };
   }
   const body = { chat_id: chat.id, text: view.text, reply_markup: { inline_keyboard: view.keys } };
-  if (!tap) return telegram(env, "sendMessage", body);
-  // «Обновить» без изменений Телеграм считает ошибкой, это не сбой
-  await telegram(env, "editMessageText", { ...body, message_id: tap.message.message_id }).catch(() => {});
+  // Каждый ответ — новое сообщение, старые не правим (Зефир, 31.12)
+  await telegram(env, "sendMessage", body);
 }
 
 export default {
