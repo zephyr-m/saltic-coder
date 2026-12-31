@@ -15,6 +15,9 @@ beforeEach(() => {
   dispatched = [];
   env = { TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "7", GITHUB_TOKEN: "g", WEBHOOK_SECRET: "s", STATE: store() };
   globalThis.fetch = async (url, init) => {
+    if (url.endsWith("/sendDocument")) return sent.push(["sendDocument", init.body]), reply({ ok: true });
+    if (url.includes("/issues?")) return reply(world.note ? [{ number: 32 }] : []);
+    if (url.includes("/comments?")) return reply([{ body: world.note }, { body: "готово" }]);
     if (url.includes("api.telegram.org")) return sent.push([url.split("/").at(-1), JSON.parse(init.body)]), reply({ ok: true });
     if (url.endsWith("/dispatches")) return dispatched.push([url.match(/workflows\/(.+?)\//)[1], JSON.parse(init.body).inputs]), reply("", 204);
     if (url.includes("vast.yml/runs")) return reply({ workflow_runs: [] });
@@ -50,7 +53,7 @@ test("чужой человек и чужой адрес ничего не за�
 test("в меню все четыре модели и арена", async () => {
   await post({ message: { from: { id: 7 }, chat: { id: 7 }, text: "/start" } });
   const names = sent[0][1].reply_markup.inline_keyboard.flat().map((b) => b.text);
-  assert.deepEqual(names, ["Gemma", "Granite", "Dory", "SmolLM", "🏟 Арена", "Что сейчас идёт"]);
+  assert.deepEqual(names, ["Gemma", "Granite", "Dory", "SmolLM", "🏟 Арена", "Что сейчас идёт", "📜 Лог"]);
 });
 
 test("самообучение берёт адаптер последней полной версии", async () => {
@@ -65,6 +68,19 @@ test("нет числа в config.toml — нет запуска", async () => {
   world.config = "[replay]\nminutes = 9\n";
   await assert.rejects(press(env, "go:gemma:self"), /selfstudy\.minutes/);
   assert.deepEqual(dispatched, []);
+});
+
+test("лог приходит файлом, меню не трогается", async () => {
+  assert.match((await press(env, "log")).text, /Лога пока нет/);
+  world.runs = [{ status: "in_progress", display_title: "Gemma full-v0.2" }];
+  const lines = Array.from({ length: 200 }, (_, i) => `шаг ${i}`).join("\n");
+  world.note = `**run**\n\n\`\`\`\n▶️ 5. обучение\n      ▓░░ 8%\n⬜ 6. бенч\nобновлено в 18:01\n\`\`\`\n\n\`\`\`\n${lines}\n\`\`\``;
+  await post(tap("log"));
+  assert.deepEqual(sent.map(([m]) => m), ["answerCallbackQuery", "sendDocument"]);
+  const form = sent[1][1];
+  assert.equal(form.get("caption"), "🐣 Gemma full-v0.2 · обучение · 8%\nПоследние строки: 200 · 18:01");
+  assert.equal(form.get("document").name, "gemma-full-v0.2-log.txt");
+  assert.equal(await form.get("document").text(), lines);
 });
 
 test("v0.10 новее v0.9", async () => {

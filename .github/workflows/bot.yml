@@ -49,3 +49,14 @@ jobs:
             -d 'allowed_updates=["message","callback_query"]' | jq -e .ok
           curl -fsS "$api/setMyCommands" -H 'Content-Type: application/json' \
             -d '{"commands":[{"command":"menu","description":"Пульт обучения"}]}' | jq -e .ok
+      # Кнопки молчат — смотреть сюда: доходит ли Телеграм до бота и личный ли это чат. Самих номеров в логе нет.
+      - name: Проверка связи с Телеграмом
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          api="https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN"
+          curl -fsS "$api/getWebhookInfo" | jq '.result | {has_url: (.url != ""), pending_update_count, last_error_message, last_error_date, allowed_updates}'
+          curl -fsS "$api/getChat" --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" | jq '{chat_type: .result.type}'
+          if [[ "$TELEGRAM_CHAT_ID" =~ ^-?[0-9]+$ ]]; then echo "номер чата: только цифры"; else echo "номер чата: есть лишние знаки"; fi

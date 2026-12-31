@@ -42,7 +42,7 @@ PUSHED = re.compile(r"[Kk]ernel version (\d+)")  # «Kernel version 5 successful
 
 SLUG = "saltic-coder"
 EVERY = 600  # с между обновлениями хода прогона на GitHub
-TAIL = 40  # строк лога Kaggle в обновлении
+TAIL = 200  # строк лога Kaggle в обновлении; их же бот присылает по кнопке «Лог»
 DATASET = f"{kaggle_run.USER}/{SLUG}-lora"  # адаптер для доучивания (ZEP-152)
 # доучивание: программы + часть примеров из репозиториев, чтобы не забыть остальное
 CONTINUE_COLLECT = f"--sample {CONFIG['continue']['sample']}"

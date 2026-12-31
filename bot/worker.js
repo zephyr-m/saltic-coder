@@ -104,7 +104,7 @@ async function menu(env) {
       row(["Gemma", "m:gemma"], ["Granite", "m:granite"]),
       row(["Dory", "m:dory"], ["SmolLM", "m:smollm"]),
       row(["🏟 Арена", "arena"]),
-      row(["Что сейчас идёт", "now"]),
+      row(["Что сейчас идёт", "now"], ["📜 Лог", "log"]),
     ],
   };
 }
@@ -245,6 +245,34 @@ async function now(env) {
   return { text: `${busy.display_title}\n\n${brief.slice(0, 3000)}\n\n${busy.html_url}`, keys: [row(["Обновить", "now"]), BACK] };
 }
 
+// Хвост лога файлом: сколько строк держит launch.py (TAIL), столько и придёт. Прогон закончен — лог последнего.
+async function log(env) {
+  const [{ busy, last }, [issue]] = await Promise.all([
+    runs(env),
+    github(env, "issues?labels=saltic-coder&state=all&per_page=1"),
+  ]);
+  const notes = issue ? await github(env, `issues/${issue.number}/comments?per_page=100`) : [];
+  const note = notes.findLast((n) => n.body.includes("\n```\n\n```\n"));
+  const [brief, tail] = note?.body.split("\n```\n\n```\n") ?? [];
+  const text = tail?.replace(/\n```\s*$/, "").trim();
+  if (!text) return { text: "Лога пока нет: прогон ещё не начал писать", keys: [row(["Ещё раз", "log"]), BACK] };
+  const title = (busy ?? last)?.display_title ?? "saltic-coder";
+  const stage = brief.match(/▶️ (?:\d+\. )?(.+)/)?.[1];
+  const share = brief.match(/▶️.*\n\s*[▓░]+ (\d+%)/)?.[1];
+  const at = brief.match(/обновлено в ([\d:]+)/)?.[1];
+  const caption = [
+    `🐣 ${[title, stage, share].filter(Boolean).join(" · ")}`,
+    `Последние строки: ${text.split("\n").length}${at ? ` · ${at}` : ""}`,
+  ].join("\n");
+  const form = new FormData();
+  form.set("chat_id", env.TELEGRAM_CHAT_ID);
+  form.set("caption", caption.slice(0, 1000));
+  const name = title.toLowerCase().replace(/[^a-zа-яё0-9.]+/g, "-").replace(/^-|-$/g, "");
+  form.set("document", new Blob([text], { type: "text/plain; charset=utf-8" }), `${name}-log.txt`);
+  await json(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendDocument`, { method: "POST", body: form });
+  return null; // меню остаётся как было
+}
+
 export async function press(env, data) {
   const [what, model, stage] = data.split(":");
   if (model && (!Object.hasOwn(MODELS, model) || (stage && !Object.hasOwn(STAGES, stage)))) return menu(env);
@@ -252,6 +280,7 @@ export async function press(env, data) {
   if (what === "s") return confirm(model, stage);
   if (what === "go") return { text: (await launch(env, model, stage)).text, keys: [row(["Что сейчас идёт", "now"]), BACK] };
   if (what === "arena") return arena(env);
+  if (what === "log") return log(env);
   if (what === "round") return round(env);
   if (what === "stop") {
     await env.STATE.delete("queue");
@@ -274,6 +303,7 @@ async function answer(env, update) {
   } catch (e) {
     view = { text: `❌ Не вышло: ${e.message}`, keys: [BACK] };
   }
+  if (!view) return;
   const body = { chat_id: chat.id, text: view.text, reply_markup: { inline_keyboard: view.keys } };
   if (!tap) return telegram(env, "sendMessage", body);
   // «Обновить» без изменений Телеграм считает ошибкой, это не сбой
