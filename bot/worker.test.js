@@ -10,7 +10,7 @@ const store = () => {
 const reply = (body, status = 200) => new Response(status === 204 ? null : typeof body === "string" ? body : JSON.stringify(body), { status });
 
 beforeEach(() => {
-  world = { runs: [], tags: { "saltic-coder": ["v0.7", "full-v0.1"] }, solved: { "full-v0.1": 24 } };
+  world = { runs: [], tags: { "saltic-coder": ["v0.7", "full-v0.1"] }, solved: { "full-v0.1": 24 }, config: "[selfstudy]   # сам\nminutes = 150  # длится\n\n[replay]\nminutes = 9\n\n[vast]\nmax_usd = 2.8   # потолок\n" };
   sent = [];
   dispatched = [];
   env = { TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "7", GITHUB_TOKEN: "g", WEBHOOK_SECRET: "s", STATE: store() };
@@ -19,7 +19,7 @@ beforeEach(() => {
     if (url.endsWith("/dispatches")) return dispatched.push([url.match(/workflows\/(.+?)\//)[1], JSON.parse(init.body).inputs]), reply("", 204);
     if (url.includes("vast.yml/runs")) return reply({ workflow_runs: [] });
     if (url.includes("/runs?")) return reply({ workflow_runs: world.runs });
-    if (url.includes("config.toml")) return reply("[vast]\nmax_usd = 2.8   # потолок\n");
+    if (url.includes("config.toml")) return reply(world.config);
     const repo = url.match(/zephyr-m\/([^/]+)/)[1];
     if (url.endsWith("/refs")) return world.tags[repo] ? reply({ tags: world.tags[repo].map((name) => ({ name })) }) : reply({}, 401);
     if (url.includes("/commits/")) return reply([{ title: "x/25 (версия Kaggle 25): {}" }]);
@@ -59,6 +59,12 @@ test("самообучение берёт адаптер последней по
   assert.deepEqual(dispatched, []);
   await post(tap("go:gemma:self"));
   assert.deepEqual(dispatched, [["saltic-coder.yml", { model_version: "full-v0.2", train_args: "--grpo-minutes 150", from_version: "25" }]]);
+});
+
+test("нет числа в config.toml — нет запуска", async () => {
+  world.config = "[replay]\nminutes = 9\n";
+  await assert.rejects(press(env, "go:gemma:self"), /selfstudy\.minutes/);
+  assert.deepEqual(dispatched, []);
 });
 
 test("v0.10 новее v0.9", async () => {

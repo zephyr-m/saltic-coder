@@ -3,7 +3,6 @@
 const REPO = "zephyr-m/saltic-coder";
 const HF = "https://huggingface.co";
 const BUSY = ["queued", "in_progress", "waiting", "requested", "pending"];
-const SELF_MINUTES = 150; // сколько идёт самообучение: столько учились Gemma v0.5 и Granite v0.2
 
 export const MODELS = {
   gemma: { name: "Gemma", hf: "saltic-coder", args: "" },
@@ -88,11 +87,13 @@ function next(tags) {
   return `full-v${major}.${minor + 1}`;
 }
 
-async function ceiling() {
+// Число из config.toml в main: раздел и имя. Не прочиталось — запуска не будет, своего значения бот не подставит.
+async function setting(section, key) {
   const got = await fetch(`https://raw.githubusercontent.com/${REPO}/main/saltic_coder/config.toml`);
-  const found = got.ok && (await got.text()).match(/^max_usd\s*=\s*([\d.]+)/m);
-  if (!found) throw new Error("не прочитан потолок цены из config.toml");
-  return Number(found[1]).toFixed(2).replace(".", ",");
+  const part = got.ok ? `\n${await got.text()}`.split(`\n[${section}]`)[1]?.split("\n[")[0] : "";
+  const found = part?.match(new RegExp(`^${key}\\s*=\\s*([\\d.]+)`, "m"));
+  if (!found) throw new Error(`в config.toml не прочитано ${section}.${key}`);
+  return Number(found[1]);
 }
 
 async function menu(env) {
@@ -127,7 +128,8 @@ export async function plan(model, stage) {
   const version = next(tags);
   if (paid) {
     if (stage !== "base") throw new Error(`${name}: самообучения пока нет`);
-    const lines = ["На Kaggle не хватает памяти", `Аренда Vast.ai, потолок $${await ceiling()}`];
+    const usd = (await setting("vast", "max_usd")).toFixed(2).replace(".", ",");
+    const lines = ["На Kaggle не хватает памяти", `Аренда Vast.ai, потолок $${usd}`];
     const inputs = { look: "false", rehearse: "false", model_version: version };
     return { name, version, stage, paid, lines, workflow: "vast.yml", inputs };
   }
@@ -136,8 +138,9 @@ export async function plan(model, stage) {
   if (stage === "self") {
     if (!tags.length) throw new Error(`${name}: сначала обучение с нуля`);
     inputs.from_version = await notebook(model, tags[0]);
-    inputs.train_args = `${args} --grpo-minutes ${SELF_MINUTES}`.trim();
-    lines.push(`Поверх ${tags[0]}, ${SELF_MINUTES} минут`);
+    const minutes = await setting("selfstudy", "minutes");
+    inputs.train_args = `${args} --grpo-minutes ${minutes}`.trim();
+    lines.push(`Поверх ${tags[0]}, ${minutes} минут`);
   }
   lines.push("Без сжатия, числа из config.toml", "Kaggle, бесплатно");
   return { name, version, stage, lines, workflow: "saltic-coder.yml", inputs };
