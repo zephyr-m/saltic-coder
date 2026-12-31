@@ -41,7 +41,7 @@ MODEL_ARG = re.compile(r"--model[ =](\S+)")  # другая база — в ар
 PUSHED = re.compile(r"[Kk]ernel version (\d+)")  # «Kernel version 5 successfully pushed»
 
 SLUG = "saltic-coder"
-EVERY = 600  # с между обновлениями хода прогона на GitHub
+EVERY = 60  # с между обновлениями хода прогона на GitHub; чаще незачем — Kaggle опрашивается раз в минуту
 TAIL = 200  # строк лога Kaggle в обновлении; из них бот собирает кнопку «Лог»
 DATASET = f"{kaggle_run.USER}/{SLUG}-lora"  # адаптер для доучивания (ZEP-152)
 # доучивание: программы + часть примеров из репозиториев, чтобы не забыть остальное
