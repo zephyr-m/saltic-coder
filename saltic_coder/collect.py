@@ -25,6 +25,10 @@ import random
 import re
 from pathlib import Path
 
+from saltic_coder.settings import CONFIG, SEED
+
+DATA = CONFIG["data"]
+
 HERE = Path(__file__).resolve().parent
 PROGRAMS = HERE / "programs" / "tasks.jsonl"
 ANSWER_HINT = "Ответь кодом в одном блоке ```saltic```."
@@ -148,14 +152,20 @@ def main():
     ap.add_argument("--repos", nargs="+", required=True)
     ap.add_argument("--out", default="data")
     ap.add_argument(
-        "--max-chars", type=int, default=10000, help="примеры длиннее пропускаются (≈ max_seq_length)"
+        "--max-chars",
+        type=int,
+        default=DATA["max_chars"],
+        help="примеры длиннее пропускаются (≈ max_seq_length)",
     )
-    ap.add_argument("--skills-per-file", type=int, default=4)
-    ap.add_argument("--eval-share", type=float, default=0.05)
-    ap.add_argument("--seed", type=int, default=3407)
+    ap.add_argument("--skills-per-file", type=int, default=DATA["skills_per_file"])
+    ap.add_argument("--eval-share", type=float, default=DATA["eval_share"])
+    ap.add_argument("--seed", type=int, default=SEED)
     ap.add_argument("--programs", type=Path, default=PROGRAMS, help="учебные программы (tasks.jsonl)")
     ap.add_argument(
-        "--programs-repeat", type=int, default=1, help="сколько раз учебные программы идут в train"
+        "--programs-repeat",
+        type=int,
+        default=DATA["programs_repeat"],
+        help="сколько раз учебные программы идут в train",
     )
     ap.add_argument(
         "--sample", type=int, default=0, help="оставить в train N примеров из репозиториев (0 — все)"

@@ -24,6 +24,7 @@ import urllib.request
 from pathlib import Path
 
 from saltic_coder import launch
+from saltic_coder.settings import CONFIG
 
 API = "https://console.vast.ai/api/v0"
 LABEL = "saltic-coder"  # по метке узнаём свои карты: чужие не трогаем
@@ -250,7 +251,7 @@ cd /root/work
   set -e
   python3 -c "import sys, torch; print('  · python', sys.version.split()[0], '· torch', torch.__version__)"
   echo "▶ зависимости: NVIDIA NeMo AutoModel и быстрое ядро для Dory"
-  python3 -m pip install -q --root-user-action=ignore "$(ls ./nemo_automodel-*.whl)[fla]" peft
+  python3 -m pip install -q --root-user-action=ignore "$(ls ./nemo_automodel-*.whl)[fla]" peft bitsandbytes
   if [ -n "$REHEARSAL" ]; then
     echo "▶ репетиция без видеокарты: библиотеки, настоящий токенизатор, все примеры"
     python3 -m saltic_coder.dory --data data --out out --compiler - --rehearse
@@ -352,9 +353,13 @@ def main(argv=None):
     ap.add_argument("--out", type=Path, default=Path("vast-out"))
     ap.add_argument("--train-args", default="")
     ap.add_argument("--model-version", default="0.1")
-    ap.add_argument("--max-hour", type=float, default=2.6, help="дороже за час не брать, $")
-    ap.add_argument("--max-usd", type=float, default=2.8, help="больше за прогон не тратить, $")
-    ap.add_argument("--max-minutes", type=float, default=150)
+    ap.add_argument(
+        "--max-hour", type=float, default=CONFIG["vast"]["max_hour"], help="дороже за час не брать, $"
+    )
+    ap.add_argument(
+        "--max-usd", type=float, default=CONFIG["vast"]["max_usd"], help="больше за прогон не тратить, $"
+    )
+    ap.add_argument("--max-minutes", type=float, default=CONFIG["vast"]["max_minutes"])
     ap.add_argument("--pack", action="store_true", help="только собрать посылку в --work: для репетиции")
     ap.add_argument("--look", action="store_true", help="только показать карты и цены, ничего не арендуя")
     ap.add_argument("--cleanup", action="store_true", help="уничтожить всё, что осталось с нашей меткой")

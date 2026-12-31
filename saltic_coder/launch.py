@@ -32,6 +32,7 @@ from pathlib import Path
 
 from saltic_coder import brief, card, charts, dashboard
 from saltic_coder import kaggle as kaggle_run
+from saltic_coder.settings import CONFIG
 
 ROOT = Path(__file__).resolve().parents[1]
 HF_REPO = "saltic-coder"  # модель на Hugging Face: <пользователь токена>/saltic-coder
@@ -43,9 +44,9 @@ SLUG = "saltic-coder"
 EVERY = 600  # с между обновлениями хода прогона на GitHub
 TAIL = 40  # строк лога Kaggle в обновлении
 DATASET = f"{kaggle_run.USER}/{SLUG}-lora"  # адаптер для доучивания (ZEP-152)
-# доучивание: программы трижды + 400 примеров из репозиториев, чтобы не забыть остальное
-CONTINUE_COLLECT = "--sample 400 --programs-repeat 3"
-CONTINUE_TRAIN = "--skip-bench-before --lr 1e-4"
+# доучивание: программы + часть примеров из репозиториев, чтобы не забыть остальное
+CONTINUE_COLLECT = f"--sample {CONFIG['continue']['sample']}"
+CONTINUE_TRAIN = "--skip-bench-before"  # шаг train.py берёт из config.toml
 
 
 RAW = re.compile(r'^\{"stream_name":.*?"data":"')  # длинную строку Kaggle отдаёт обрезанным JSON

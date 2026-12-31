@@ -4,8 +4,7 @@
 Данные, разметка чата, бенч и строки лога — те же, что у соперниц, поэтому баллы сравнимы.
 
 Dory — модель с петлёй: средние 24 слоя проходят несколько раз с теми же весами. Учим и проверяем на
-двух проходах (совет NVIDIA). Шаг обучения меньше, чем у Granite: вес внутри петли работает дважды,
-и ошибка в нём тоже удваивается.
+двух проходах (совет NVIDIA). Числа обучения — общие с остальными моделями, из config.toml.
 
 Модель всегда в исходном размере BF16, сжатие запрещено. Учится адаптер LoRA.
 """
@@ -21,11 +20,13 @@ import torch
 
 from saltic_coder.bench import load_tasks, prompt
 from saltic_coder.bench import run as bench
+from saltic_coder.settings import CONFIG, SEED
 
 MODEL = "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16"
 ANSWER = "<|im_start|>assistant\n<think></think>"  # с этого места ответ: loss считается только по нему
 TARGETS = ("q_proj", "k_proj", "v_proj", "o_proj", "z_proj", "out_proj", "up_proj", "down_proj")
-GROUP = 8  # примеров на один шаг, как у соперниц (BATCH * ACCUM в train.py)
+TRAIN, EXAM = CONFIG["train"], CONFIG["bench"]
+GROUP = TRAIN["batch"] * TRAIN["accum"]  # примеров на один шаг
 STAGES = 6
 T0 = time.time()
 
@@ -95,14 +96,16 @@ def loss_of(model, rows, pad, budget, device, backward=False):
 
 
 def rate(step, total, peak, warmup):
-    """Разгон, потом плавно вниз до нуля."""
+    """Разгон, потом плавно вниз до нуля (cosine)."""
+    if TRAIN["schedule"] != "cosine":
+        raise SystemExit(f"незнакомое расписание в config.toml: {TRAIN['schedule']}")
     if step < warmup:
         return peak * (step + 1) / warmup
     return peak * 0.5 * (1 + math.cos(math.pi * (step - warmup) / max(1, total - warmup)))
 
 
 @torch.no_grad()
-def answers(model, tokenizer, n, rows=100, max_new_tokens=1024):
+def answers(model, tokenizer, n, rows=100, max_new_tokens=EXAM["max_tokens"]):
     """generate(prompt, n) для бенча. Все задачи пишутся большими пачками заранее: карта оплачивается
     по времени, а по одной задаче бенч занял бы дольше самого обучения."""
     asked = [prompt(t) for t in load_tasks()]
@@ -128,9 +131,9 @@ def answers(model, tokenizer, n, rows=100, max_new_tokens=1024):
             attention_mask=inputs["attention_mask"],
             max_new_tokens=max_new_tokens,
             do_sample=True,
-            temperature=0.7,
-            top_p=0.95,
-            top_k=64,
+            temperature=EXAM["temperature"],
+            top_p=EXAM["top_p"],
+            top_k=EXAM["top_k"],
             use_cache=True,
             eos_token_id=tokenizer.convert_tokens_to_ids("<|im_end|>"),
             pad_token_id=tokenizer.pad_token_id,
@@ -144,6 +147,9 @@ def answers(model, tokenizer, n, rows=100, max_new_tokens=1024):
 
 
 def load(source, loops, device, kernel):
+    want = CONFIG["model"]
+    if want["precision"] != "bf16" or want["quantization"]:
+        raise SystemExit("Dory учится только в BF16 и без сжатия, а в config.toml стоит другое")
     from nemo_automodel.components.models.common import BackendConfig  # noqa: PLC0415
     from nemo_automodel.components.models.dory2.model import Dory2ForCausalLM  # noqa: PLC0415
 
@@ -170,7 +176,9 @@ def load(source, loops, device, kernel):
 def adapter(model, r):
     from peft import LoraConfig, get_peft_model  # noqa: PLC0415
 
-    config = LoraConfig(r=r, lora_alpha=r, lora_dropout=0.0, bias="none", target_modules=list(TARGETS))
+    config = LoraConfig(
+        r=r, lora_alpha=r, lora_dropout=TRAIN["lora_dropout"], bias="none", target_modules=list(TARGETS)
+    )
     model = get_peft_model(model, config)
     lora = [p for p in model.parameters() if p.requires_grad]
     note(
@@ -192,12 +200,24 @@ def probe(model, lora, train, pad, a, device):
     note(f"проба самого тяжёлого шага прошла: loss {loss:.3f}, памяти на пике {peak:.0f} ГБ")
 
 
+def adam(lora, lr):
+    """Оптимизатор из config.toml — тот же, что у остальных моделей."""
+    if TRAIN["optimizer"] == "adamw_8bit":
+        import bitsandbytes  # noqa: PLC0415
+
+        return bitsandbytes.optim.AdamW8bit(lora, lr=lr, weight_decay=TRAIN["weight_decay"])
+    if TRAIN["optimizer"] == "adamw_torch":
+        return torch.optim.AdamW(lora, lr=lr, weight_decay=TRAIN["weight_decay"])
+    raise SystemExit(f"незнакомый оптимизатор в config.toml: {TRAIN['optimizer']}")
+
+
 def fit(model, lora, train, held, pad, a, device):
     order = list(range(len(train)))
-    random.Random(3407).shuffle(order)
+    random.Random(SEED).shuffle(order)
     groups = [[train[i] for i in order[s : s + GROUP]] for s in range(0, len(order), GROUP)]
-    total, warmup = len(groups), max(1, math.ceil(len(groups) * 0.03))
-    optimizer = torch.optim.AdamW(lora, lr=a.lr, weight_decay=0.001)
+    total = math.ceil(len(groups) * a.epochs)
+    warmup = max(1, math.ceil(total * TRAIN["warmup"]))
+    optimizer = adam(lora, a.lr)
     note(f"шагов: {total}, по {GROUP} примеров в шаге; шаг обучения до {a.lr:g}")
     began, best, recent, stats = time.time(), None, [], {}
     step = 0
@@ -206,20 +226,13 @@ def fit(model, lora, train, held, pad, a, device):
         for g in optimizer.param_groups:
             g["lr"] = now
         model.train()
-        recent.append(loss_of(model, groups[step], pad, a.tokens, device, backward=True))
-        force = float(torch.nn.utils.clip_grad_norm_(lora, 1.0))
+        recent.append(loss_of(model, groups[step % len(groups)], pad, a.tokens, device, backward=True))
+        force = float(torch.nn.utils.clip_grad_norm_(lora, TRAIN["max_grad_norm"]))
         if not math.isfinite(force) or not math.isfinite(recent[-1]):
             raise SystemExit(f"обучение сорвалось на шаге {step + 1}: loss {recent[-1]}, сила шага {force}")
         optimizer.step()
         optimizer.zero_grad(set_to_none=True)
         step += 1
-        if (
-            step == 30
-        ):  # скорость уже видна: не успеваем в оплаченное время — учим меньше примеров, но до конца
-            fits = int(a.minutes * 60 / ((time.time() - began) / step))
-            if fits < total:
-                note(f"в {a.minutes:g} мин все {total} шагов не влезают: беру {max(fits, 31)}")
-                total = max(fits, 31)
         head = f"этап 5/6 · шаг {step}/{total} ({step / total:.0%})"
         if step % 10 == 0:
             loss = sum(recent) / len(recent)
@@ -243,6 +256,7 @@ def rehearse(tokenizer, a):
     from nemo_automodel.components.models.dory2.model import Dory2ForCausalLM  # noqa: F401, PLC0415
     from peft import get_peft_model  # noqa: F401, PLC0415
 
+    adam([torch.nn.Parameter(torch.zeros(1))], a.lr)
     for part in ("train", "eval"):
         rows = load_rows(tokenizer, a.data / f"{part}.jsonl", a.max_seq)
         sizes = sorted(len(ids) for ids, _ in rows)
@@ -265,14 +279,20 @@ def main(argv=None):
     ap.add_argument("--compiler", required=True)
     ap.add_argument("--saltic-home", type=Path)
     ap.add_argument("--model", default=MODEL)
-    ap.add_argument("--loops", type=int, default=2, help="проходов петли в обучении и в бенче")
-    ap.add_argument("--lora-r", type=int, default=64)
-    ap.add_argument("--lr", type=float, default=1e-4)
-    ap.add_argument("--max-seq", type=int, default=4096)
-    ap.add_argument("--tokens", type=int, default=12288, help="токенов на видеокарте за раз")
-    ap.add_argument("--minutes", type=float, default=35, help="потолок самого обучения")
-    ap.add_argument("--check", type=int, default=100, help="проверка на eval раз в столько шагов")
-    ap.add_argument("--bench-n", type=int, default=4)
+    ap.add_argument(
+        "--loops", type=int, default=CONFIG["dory"]["loops"], help="проходов петли в обучении и в бенче"
+    )
+    ap.add_argument("--lora-r", type=int, default=TRAIN["lora_r"])
+    ap.add_argument("--lr", type=float, default=TRAIN["lr"])
+    ap.add_argument("--max-seq", type=int, default=TRAIN["max_seq"])
+    ap.add_argument(
+        "--tokens", type=int, default=CONFIG["dory"]["tokens"], help="токенов на видеокарте за раз"
+    )
+    ap.add_argument("--epochs", type=float, default=TRAIN["epochs"], help="проходов по всем примерам")
+    ap.add_argument(
+        "--check", type=int, default=TRAIN["check_every"], help="проверка на eval раз в столько шагов"
+    )
+    ap.add_argument("--bench-n", type=int, default=EXAM["n"])
     ap.add_argument("--kernel", default="fla", choices=("fla", "torch"))
     ap.add_argument("--rehearse", action="store_true", help="проверить библиотеки и данные без видеокарты")
     a = ap.parse_args(argv)
@@ -281,7 +301,7 @@ def main(argv=None):
     a.out.mkdir(parents=True, exist_ok=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     judge = {"saltic_home": a.saltic_home, "n": a.bench_n, "k": a.bench_n}
-    torch.manual_seed(3407)
+    torch.manual_seed(SEED)
     if a.rehearse:
         rehearse(PreTrainedTokenizerFast.from_pretrained(a.model), a)
         return

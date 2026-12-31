@@ -33,12 +33,15 @@ from transformers.trainer_callback import PrinterCallback
 from trl import SFTConfig, SFTTrainer
 
 from saltic_coder.bench import run as bench
+from saltic_coder.settings import CONFIG, SEED
 
 # разметка чата: где вопрос, где ответ. У Gemma — шаблон gemma-4 из Unsloth, у остальных баз — свой
 # шаблон в формате ChatML; Granite ставит перед ответом пустое размышление (ZEP-429)
 GEMMA_TURNS = ("<|turn>user\n", "<|turn>model\n")
 CHATML_TURNS = ("<|im_start|>user\n", "<|im_start|>assistant\n<think></think>")
-BATCH, ACCUM = 1, 8
+TRAIN, EXAM = CONFIG["train"], CONFIG["bench"]
+BATCH, ACCUM = TRAIN["batch"], TRAIN["accum"]
+DTYPES = {"bf16": torch.bfloat16, "float16": torch.float16}
 STAGES = 6
 T0 = time.time()
 
@@ -92,6 +95,12 @@ class StepLog(TrainerCallback):
             print(f"  {head} · " + " · ".join(parts), flush=True)
 
 
+def precision():
+    """Точность базы из config.toml: BF16, а где карта его не умеет (T4) — запасная, тоже 16 бит."""
+    own = torch.cuda.is_bf16_supported(including_emulation=False)
+    return DTYPES[CONFIG["model"]["precision" if own else "precision_no_bf16"]]
+
+
 def is_gemma(tokenizer):
     return "<|turn>" in (tokenizer.chat_template or "")
 
@@ -113,7 +122,7 @@ def prepare_chat(tokenizer, source):
     return tokenizer
 
 
-def make_generate(model, tokenizer, temperature=0.7, max_new_tokens=1024):
+def make_generate(model, tokenizer, temperature=EXAM["temperature"], max_new_tokens=EXAM["max_tokens"]):
     """generate(prompt, n) для бенча: n ответов модели на одну задачу."""
 
     def generate(prompt, n):
@@ -133,8 +142,8 @@ def make_generate(model, tokenizer, temperature=0.7, max_new_tokens=1024):
             max_new_tokens=max_new_tokens,
             do_sample=True,
             temperature=temperature,
-            top_p=0.95,
-            top_k=64,
+            top_p=EXAM["top_p"],
+            top_k=EXAM["top_k"],
             num_return_sequences=n,
             use_cache=True,  # без кэша у E2B мусорные логиты (руководство Unsloth)
         )
@@ -181,11 +190,12 @@ def train(model, tokenizer, ds, a):
             gradient_accumulation_steps=ACCUM,
             num_train_epochs=a.epochs,
             learning_rate=a.lr,
-            # transformers переименовал warmup_ratio в warmup_steps: 3 % шагов считаем сами
-            warmup_steps=max(1, math.ceil(steps * 0.03)),
-            lr_scheduler_type="cosine",
-            optim="adamw_8bit",
-            weight_decay=0.001,
+            # transformers переименовал warmup_ratio в warmup_steps: долю шагов считаем сами
+            warmup_steps=max(1, math.ceil(steps * TRAIN["warmup"])),
+            lr_scheduler_type=TRAIN["schedule"],
+            max_grad_norm=TRAIN["max_grad_norm"],
+            optim=TRAIN["optimizer"],
+            weight_decay=TRAIN["weight_decay"],
             logging_steps=10,
             eval_strategy="steps",
             eval_steps=a.save_steps,
@@ -193,7 +203,7 @@ def train(model, tokenizer, ds, a):
             save_steps=a.save_steps,
             save_total_limit=2,
             output_dir=str(ckpt),
-            seed=3407,
+            seed=SEED,
             report_to="none",
             disable_tqdm=True,  # ход — строками StepLog
         ),
@@ -211,7 +221,7 @@ def replay(model, tokenizer, ds_train, a, chunk=0, where="этап 5/6 · раз
     самообучения, чтобы модель не уплывала с того, что уже умела. Каждый раз — другие примеры."""
     steps = steps or a.replay_steps
     n = steps * BATCH * ACCUM
-    part = ds_train.shuffle(seed=3407 + chunk).select(range(min(n, len(ds_train))))
+    part = ds_train.shuffle(seed=SEED + chunk).select(range(min(n, len(ds_train))))
     note(
         f"{where} · повтор старого: {steps} шагов на {len(part)} готовых примерах, шаг обучения {a.replay_lr}"
     )
@@ -227,11 +237,12 @@ def replay(model, tokenizer, ds_train, a, chunk=0, where="этап 5/6 · раз
             max_steps=steps,
             learning_rate=a.replay_lr,
             lr_scheduler_type="constant",
-            optim="adamw_8bit",
+            max_grad_norm=TRAIN["max_grad_norm"],
+            optim=TRAIN["optimizer"],
             logging_steps=5,
             save_strategy="no",
             output_dir=str(a.out / "replay"),
-            seed=3407,
+            seed=SEED,
             report_to="none",
             disable_tqdm=True,
         ),
@@ -251,12 +262,14 @@ def probe(model, tokenizer, a, name):
         tasks, _ = practice.split_probe(practice.load()[1])
         judge, generate = (
             grpo.Judge(a.compiler, a.saltic_home),
-            make_generate(model, tokenizer, max_new_tokens=512),
+            make_generate(model, tokenizer, max_new_tokens=CONFIG["practice"]["probe_max_new"]),
         )
         rows = {}
         with tempfile.TemporaryDirectory() as tmp:
             for i, t in enumerate(tasks, 1):
-                answers = generate(grpo.bench.prompt({"prompt": practice.prompt(t)}), 4)
+                answers = generate(
+                    grpo.bench.prompt({"prompt": practice.prompt(t)}), CONFIG["practice"]["probe_n"]
+                )
                 got = [judge.score(x, practice.expected(t), tmp, practice.harness(t)) for x in answers]
                 rows[t["id"]] = [sum(g == grpo.REWARD_SOLVED for g in got), sum(g > 0 for g in got), len(got)]
                 if i % 10 == 0:
@@ -287,10 +300,10 @@ def new_lora(model, r):
         finetune_mlp_modules=True,
         r=r,
         lora_alpha=r,
-        lora_dropout=0,
+        lora_dropout=TRAIN["lora_dropout"],
         bias="none",
         use_gradient_checkpointing="unsloth",
-        random_state=3407,
+        random_state=SEED,
     )
     model.print_trainable_parameters()
     return model
@@ -303,18 +316,21 @@ def main(argv=None):
     ap.add_argument("--compiler", required=True)
     ap.add_argument("--saltic-home", type=Path)
     ap.add_argument("--model", default="unsloth/gemma-4-E2B-it")
-    ap.add_argument("--max-seq", type=int, default=4096)
+    ap.add_argument("--max-seq", type=int, default=TRAIN["max_seq"])
     ap.add_argument(
         "--allow-quantization",
         action="store_true",
+        default=CONFIG["model"]["quantization"],
         help="сжать модель (4 бита в обучении, форматы кроме BF16) — только с разрешения Зефира",
     )
-    ap.add_argument("--lora-r", type=int, default=16)
-    ap.add_argument("--epochs", type=float, default=1)
-    ap.add_argument("--lr", type=float, default=2e-4)
-    ap.add_argument("--save-steps", type=int, default=100)
-    ap.add_argument("--bench-n", type=int, default=4)
-    ap.add_argument("--quant", default="bf16", help="форматы GGUF через запятую: bf16,q8_0,q4_k_m")
+    ap.add_argument("--lora-r", type=int, default=TRAIN["lora_r"])
+    ap.add_argument("--epochs", type=float, default=TRAIN["epochs"])
+    ap.add_argument("--lr", type=float, help="по умолчанию — из config.toml, свой для каждого вида обучения")
+    ap.add_argument("--save-steps", type=int, default=TRAIN["check_every"])
+    ap.add_argument("--bench-n", type=int, default=EXAM["n"])
+    ap.add_argument(
+        "--quant", default=CONFIG["model"]["gguf"], help="форматы GGUF через запятую: bf16,q8_0,q4_k_m"
+    )
     ap.add_argument("--from-lora", type=Path, help="папка готового адаптера: доучиваем его, а не новый")
     ap.add_argument("--skip-bench-before", action="store_true", help="бенч «до» уже есть у прошлого прогона")
     ap.add_argument(
@@ -324,18 +340,37 @@ def main(argv=None):
     ap.add_argument(
         "--practice", action="store_true", help="самообучение на постановках стажировки со скрытыми тестами"
     )
-    ap.add_argument("--grpo-generations", type=int, default=4, help="решений на задачу за шаг")
-    ap.add_argument("--grpo-max-new", type=int, default=512, help="токенов в решении")
+    ap.add_argument(
+        "--grpo-generations",
+        type=int,
+        default=CONFIG["selfstudy"]["generations"],
+        help="решений на задачу за шаг",
+    )
+    ap.add_argument(
+        "--grpo-max-new", type=int, default=CONFIG["selfstudy"]["max_new"], help="токенов в решении"
+    )
     ap.add_argument(
         "--replay-every",
         type=float,
-        default=20,
+        default=CONFIG["replay"]["every"],
         help="минут самообучения между повторами старого; 0 — без повтора",
     )
-    ap.add_argument("--replay-steps", type=int, default=15, help="шагов обычного обучения в одном повторе")
-    ap.add_argument("--replay-lr", type=float, default=2e-5, help="шаг обучения повтора (меньше, чем в SFT)")
+    ap.add_argument(
+        "--replay-steps",
+        type=int,
+        default=CONFIG["replay"]["steps"],
+        help="шагов обычного обучения в одном повторе",
+    )
+    ap.add_argument(
+        "--replay-lr",
+        type=float,
+        default=CONFIG["replay"]["lr"],
+        help="шаг обучения повтора (меньше, чем в SFT)",
+    )
     ap.add_argument("--gguf-tmp", dest="gguf_tmp", type=Path, default=Path("/kaggle/temp/gguf"))
     a = ap.parse_args(argv)
+    if a.lr is None:
+        a.lr = CONFIG["selfstudy" if a.grpo_minutes else "continue" if a.from_lora else "train"]["lr"]
     if not a.allow_quantization and a.quant.strip().lower() != "bf16":
         ap.error(f"--quant {a.quant}: сжатие запрещено, нужен --allow-quantization с разрешения Зефира")
     a.out.mkdir(parents=True, exist_ok=True)
@@ -358,7 +393,7 @@ def main(argv=None):
         base_name = base.get("base_model_name_or_path") or a.model
     # папка адаптера вместо имени модели: Unsloth сам грузит базовую модель и надевает адаптер
     model, tokenizer = FastModel.from_pretrained(
-        model_name=str(source), dtype=None, max_seq_length=a.max_seq, load_in_4bit=a.allow_quantization
+        model_name=str(source), dtype=precision(), max_seq_length=a.max_seq, load_in_4bit=a.allow_quantization
     )
     # адаптер прошлых прогонов мог запомнить сжатую базу: проверяем, что пришло на самом деле
     if not a.allow_quantization and getattr(model.config, "quantization_config", None):
@@ -425,7 +460,15 @@ def main(argv=None):
             ]
             fresh = Dataset.from_list([{"text": to_text(tokenizer, r["messages"])} for r in rows])
             probe(model, tokenizer, a, "до эталонов")
-            replay(model, tokenizer, fresh, a, steps=max(a.replay_steps, 4 * len(fresh) // (BATCH * ACCUM)))
+            replay(
+                model,
+                tokenizer,
+                fresh,
+                a,
+                steps=max(
+                    a.replay_steps, CONFIG["practice"]["warmup_epochs"] * len(fresh) // (BATCH * ACCUM)
+                ),
+            )
             probe(model, tokenizer, a, "после эталонов")
             if a.replay_every:  # эталоны повторяем вместе со старым
                 old = concatenate_datasets([old, fresh])

@@ -24,6 +24,10 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+from saltic_coder.settings import CONFIG
+
+EXAM = CONFIG["bench"]
+
 HERE = Path(__file__).resolve().parent
 TASKS = HERE / "bench" / "tasks.jsonl"
 # учебные программы (ZEP-152): задача → каноническое решение, тот же формат, что у бенча
@@ -63,7 +67,7 @@ def judge(code, expected, compiler, workdir, saltic_home=None):
             capture_output=True,
             encoding="utf-8",
             errors="replace",  # компилятор режет русский текст посреди символа
-            timeout=120,
+            timeout=EXAM["compile_timeout"],
             check=False,
         )
     except subprocess.TimeoutExpired:
@@ -73,7 +77,12 @@ def judge(code, expected, compiler, workdir, saltic_home=None):
         return False, False, "\n".join(err)[:400]
     try:
         r = subprocess.run(
-            [str(binary)], capture_output=True, encoding="utf-8", errors="replace", timeout=10, check=False
+            [str(binary)],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=EXAM["run_timeout"],
+            check=False,
         )
     except subprocess.TimeoutExpired:
         return True, False, "run timeout"
@@ -230,8 +239,8 @@ def main(argv=None):
     ap.add_argument("--model", default="saltic-coder")
     ap.add_argument("--n", type=int, default=1)
     ap.add_argument("--k", type=int, default=1)
-    ap.add_argument("--temperature", type=float, default=0.7)
-    ap.add_argument("--max-tokens", type=int, default=1024)
+    ap.add_argument("--temperature", type=float, default=EXAM["temperature"])
+    ap.add_argument("--max-tokens", type=int, default=EXAM["max_tokens"])
     ap.add_argument("--rung", type=int)
     ap.add_argument("--report")
     a = ap.parse_args(argv)

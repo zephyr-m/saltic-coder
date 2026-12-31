@@ -19,10 +19,14 @@ from transformers.trainer_callback import PrinterCallback
 from trl import GRPOConfig, GRPOTrainer
 
 from saltic_coder import bench, practice
+from saltic_coder.settings import CONFIG, SEED
 
-REWARD_SOLVED, REWARD_BUILT = 1.0, 0.2
-PORTION = 160  # задач стажировки на порцию: за 20 минут T4 проходит около 130
-REPAIRS_PER_KIND = 100  # починок одного вида: «забытый use» простой, им не забивать набор
+STUDY = CONFIG["selfstudy"]
+REWARD_SOLVED, REWARD_BUILT = STUDY["reward_solved"], STUDY["reward_built"]
+PORTION = STUDY["portion"]  # задач стажировки на порцию: за 20 минут T4 проходит около 130
+REPAIRS_PER_KIND = STUDY[
+    "repairs_per_kind"
+]  # починок одного вида: «забытый use» простой, им не забивать набор
 
 LEGEND = """  как читать строки самообучения:
   · решено / собралось — сколько из решений этого шага прошли компилятор и дали верный вывод.
@@ -32,7 +36,7 @@ LEGEND = """  как читать строки самообучения:
   · сила шага, шаг обучения — как в обычном обучении."""
 
 
-def repairs_sample(path, per_kind=REPAIRS_PER_KIND, seed=3407):
+def repairs_sample(path, per_kind=REPAIRS_PER_KIND, seed=SEED):
     """Починки, не больше per_kind на вид ошибки."""
     if not path.exists():
         return []
@@ -181,21 +185,22 @@ def config(a, out, gemma=True):
     want = {
         "learning_rate": a.lr,
         "per_device_train_batch_size": a.grpo_generations,
-        "gradient_accumulation_steps": 2,
+        "gradient_accumulation_steps": STUDY["accum"],
         "num_generations": a.grpo_generations,
-        "max_prompt_length": 512,
+        "max_prompt_length": STUDY["max_prompt"],
         "max_completion_length": a.grpo_max_new,
         "max_steps": 100_000,  # останавливает Clock
-        "temperature": 1.0,
-        "beta": 0.0,  # без эталонной модели: экономит память T4
-        "lr_scheduler_type": "constant",
-        "optim": "adamw_8bit",
+        "temperature": STUDY["temperature"],
+        "beta": STUDY["beta"],  # без эталонной модели: экономит память T4
+        "lr_scheduler_type": STUDY["schedule"],
+        "max_grad_norm": CONFIG["train"]["max_grad_norm"],
+        "optim": CONFIG["train"]["optimizer"],
         "logging_steps": 1,
         "save_strategy": "no",
         "output_dir": str(out),
         "report_to": "none",
         "disable_tqdm": True,
-        "seed": 3407,
+        "seed": SEED,
         # T4 не умеет bf16, а новые trl включают его по умолчанию; считаем в fp32, как обычное обучение
         "bf16": False,
         "fp16": False,
@@ -267,7 +272,7 @@ def run(model, tokenizer, a, note=print, replay=None, gemma=True):
             processing_class=tokenizer,
             reward_funcs=[judge],
             args=config(a, a.out / "grpo", gemma),
-            train_dataset=ds.shuffle(seed=3407 + i),
+            train_dataset=ds.shuffle(seed=SEED + i),
             callbacks=[Clock(min(minutes, left), where)],
         )
         trainer.remove_callback(PrinterCallback)  # сырые словари — дубль строк Clock

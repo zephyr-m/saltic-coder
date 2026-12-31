@@ -14,17 +14,11 @@ on:
         type: boolean
         default: true
       train_args:
-        description: Доп. аргументы saltic_coder.dory (например --loops 2 --lr 1e-4)
+        description: Доп. аргументы saltic_coder.dory (числа обучения — в saltic_coder/config.toml)
         default: ""
       model_version:
         description: Версия модели на Hugging Face
         default: "0.1"
-      max_hour:
-        description: Дороже за час карту не брать, $
-        default: "2.6"
-      max_usd:
-        description: Больше за прогон не тратить, $
-        default: "2.8"
 permissions:
   contents: read
   issues: write
@@ -52,7 +46,7 @@ jobs:
           pip wheel -q --no-deps -w . "git+https://github.com/NVIDIA-NeMo/Automodel.git@81f606b"
           cd ..
           python -m saltic_coder.bench --self-test --compiler work/saltic/bootstrap/saltic --saltic-home work/saltic
-          python -m saltic_coder.collect --repos work/saltic work/saltic-soft work/saltic-registry --out work/data --programs-repeat 3
+          python -m saltic_coder.collect --repos work/saltic work/saltic-soft work/saltic-registry --out work/data
           ls -la work
       - name: Репетиция в том же образе (бесплатно, до аренды)
         if: ${{ !inputs.look }}
@@ -73,11 +67,9 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TRAIN_ARGS: ${{ inputs.train_args }}
           MODEL_VERSION: ${{ inputs.model_version }}
-          MAX_HOUR: ${{ inputs.max_hour }}
-          MAX_USD: ${{ inputs.max_usd }}
         run: |
           python -m saltic_coder.vast --work work --out vast-out --train-args="$TRAIN_ARGS" \
-            --model-version "$MODEL_VERSION" --max-hour "$MAX_HOUR" --max-usd "$MAX_USD"
+            --model-version "$MODEL_VERSION"
       - name: Уборка карт (даже после сбоя)
         if: ${{ always() && !inputs.look }}
         run: python -m saltic_coder.vast --cleanup
