@@ -15,7 +15,7 @@ beforeEach(() => {
   dispatched = [];
   env = { TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "7", GITHUB_TOKEN: "g", WEBHOOK_SECRET: "s", STATE: store() };
   globalThis.fetch = async (url, init) => {
-    if (url.includes("/issues?")) return reply(world.note ? [{ number: 32, title: "saltic-coder: 31.12" }] : []);
+    if (url.includes("/issues?")) return reply(world.note ? [{ number: 32, title: "saltic-coder: 31.12", created_at: "2026-12-31T12:00:00Z" }] : []);
     if (url.includes("/comments?")) return reply([{ body: world.note }, { body: "готово" }]);
     if (url.includes("api.telegram.org")) return sent.push([url.split("/").at(-1), JSON.parse(init.body)]), reply({ ok: true });
     if (url.endsWith("/dispatches")) return dispatched.push([url.match(/workflows\/(.+?)\//)[1], JSON.parse(init.body).inputs]), reply("", 204);
@@ -71,7 +71,7 @@ test("нет числа в config.toml — нет запуска", async () => {
 
 test("лог: партия одной строкой, мусора нет, сбой сверху, влезает в сообщение", async () => {
   assert.match((await press(env, "log")).text, /Лога пока нет/);
-  world.runs = [{ status: "in_progress", display_title: "saltic-coder full-v0.2 --grpo-minutes 150" }];
+  world.runs = [{ status: "in_progress", display_title: "saltic-coder full-v0.2 --grpo-minutes 150", created_at: "2026-12-31T11:00:00Z" }];
   const where = "  этап 5/6: 8% · порция 1: 56%";
   const lines = [
     `${where} · ⚖ судья · партия 43 · задачи range-span 4/4, reverse~named_program 0/4 · решено 4/8 · собралось 4/8`,
@@ -101,6 +101,15 @@ test("каждый ответ — новое сообщение; старая к
   assert.match((await press(env, old)).text, /Эта кнопка от full-v0\.2/);
   assert.deepEqual(dispatched, []);
   assert.equal(await env.STATE.get("lock"), null);
+});
+
+test("сводка и лог прошлого прогона не выдаются за новый", async () => {
+  world.note = "**run**\n\n```\n▶️ 5. обучение\n```\n\n```\nшаг 1\n```";
+  world.runs = [{ status: "in_progress", display_title: "Granite", html_url: "u", created_at: "2026-12-31T11:00:00Z" }];
+  assert.match((await press(env, "log")).text, /шаг 1/);
+  world.runs[0].created_at = "2026-12-31T15:54:00Z";
+  assert.match((await press(env, "now")).text, /Только запустился/);
+  assert.match((await press(env, "log")).text, /Лога пока нет/);
 });
 
 test("v0.10 новее v0.9", async () => {

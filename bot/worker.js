@@ -240,13 +240,20 @@ export async function advance(env) {
   await say(got.text);
 }
 
-// Живая сводка прогона: launch.py держит её в открытой задаче GitHub.
+// Задача GitHub, где launch.py ведёт сводку именно этого прогона: она заведена после его старта.
+// Просто «последняя открытая» не годится: от оборванного прогона остаётся открытой чужая.
+async function diary(env, run) {
+  const [issue] = await github(env, "issues?labels=saltic-coder&state=all&per_page=1");
+  return issue && (!run || Date.parse(issue.created_at) >= Date.parse(run.created_at)) ? issue : null;
+}
+
+// Живая сводка прогона.
 async function now(env) {
   const { busy } = await runs(env);
   if (!busy) return { text: "Сейчас ничего не идёт", keys: [BACK] };
-  const [issue] = await github(env, "issues?labels=saltic-coder&state=open&per_page=1");
+  const issue = await diary(env, busy);
   const notes = issue ? await github(env, `issues/${issue.number}/comments?per_page=100`) : [];
-  const brief = notes.at(-1)?.body.match(/```\n([\s\S]*?)\n```/)?.[1] ?? "Сводки ещё нет";
+  const brief = notes.at(-1)?.body.match(/```\n([\s\S]*?)\n```/)?.[1] ?? "Только запустился, сводки ещё нет";
   return { text: `${busy.display_title}\n\n${brief.slice(0, 3000)}\n\n${busy.html_url}`, keys: [row(["Обновить", "now"]), BACK] };
 }
 
@@ -280,10 +287,8 @@ export function digest(tail) {
 // Хвост лога (launch.py держит его в задаче GitHub) одним сообщением. Прогон закончен — лог последнего.
 async function log(env) {
   const keys = [row(["Обновить", "log"]), BACK];
-  const [{ busy, last }, [issue]] = await Promise.all([
-    runs(env),
-    github(env, "issues?labels=saltic-coder&state=all&per_page=1"),
-  ]);
+  const { busy, last } = await runs(env);
+  const issue = await diary(env, busy);
   const notes = issue ? await github(env, `issues/${issue.number}/comments?per_page=100`) : [];
   const note = notes.findLast((n) => n.body.includes("\n```\n\n```\n"));
   if (!note) return { text: "Лога пока нет: прогон ещё не начал писать", keys };
