@@ -515,6 +515,34 @@ def test_main_keeps_only_newest_version():
     assert hub.stale(keep + old, "0.4", tagged) == []  # пересборка старой версии новую не сносит
 
 
+def test_full_versions_start_from_zero(tmp_path):
+    # Given модель училась в полном размере, When версия full-v0.1, Then имя, тег и порядок — свои, сжатые не мешают.
+    hub = pytest.importorskip("saltic_coder.hub")
+    name = launch.model_name("full-v0.1")
+    assert name == "saltic-coder-gemma4-e2b-full-v0.1"
+    assert launch.release_tag("full-v0.1") == "full-v0.1" and card.unlabel("full-v0.1") == "full-v0.1"
+    assert sorted(["full-v0.1", "0.10", "0.7", "full-v0.2"], key=card.order) == [
+        "0.7",
+        "0.10",
+        "full-v0.1",
+        "full-v0.2",
+    ]
+    old = "saltic-coder-gemma4-e2b-v0.7.BF16.gguf"
+    assert hub.stale([f"{name}.BF16.gguf", f"{name}-lora/a.json", old], "full-v0.1", lambda _v: {old}) == [
+        old
+    ]
+    tasks = [{"id": f"r1-{i}", "rung": 1, "n": 4, "compiled": 4, "passed": i % 2} for i in range(50)]
+    for v in ("v0.7", "full-v0.1"):
+        (tmp_path / f"{v}.json").write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+    assert dashboard.past("Saltic Coder full-v0.1", tmp_path) == []
+    assert dashboard.past("Saltic Coder full-v0.2", tmp_path) == [("full-v0.1", 25)]
+    assert dashboard.past("Saltic Coder v0.8", tmp_path) == [("v0.7", 25)]
+    text = "<!-- auto:compare -->\nстарое\n<!-- /auto:compare -->\n"
+    assert "full-v0.1 — первая" in card.refresh(
+        text, {"0.7": {"tasks": tasks}, "full-v0.1": {"tasks": tasks}}
+    )
+
+
 def fake_bot(monkeypatch, sent):
     def urlopen(req, timeout):
         sent.append(req)

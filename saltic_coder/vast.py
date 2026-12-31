@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from saltic_coder import launch
+from saltic_coder import card, launch
 from saltic_coder.settings import CONFIG
 
 API = "https://console.vast.ai/api/v0"
@@ -117,7 +117,7 @@ class Purse(launch.Progress):
 def rank(offer):
     """Место карты в списке желания; не из списка — None."""
     name = offer.get("gpu_name", "").replace("_", " ").upper()
-    return next((i for i, card in enumerate(CARDS) if name.startswith(card)), None)
+    return next((i for i, gpu in enumerate(CARDS) if name.startswith(gpu)), None)
 
 
 def choose(offers, max_hour):
@@ -392,8 +392,8 @@ def main(argv=None):
     path = parcel(a.work, a.train_args)
     key = a.work / "key"
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", LABEL, "-f", str(key)], check=True)
-    name = f"Saltic Coder · dory-2.0-4b v{a.model_version}"
-    progress = Purse(f"saltic-coder: Dory на Vast.ai, v{a.model_version}", name=name)
+    name = f"Saltic Coder · dory-2.0-4b {card.label(a.model_version)}"
+    progress = Purse(f"saltic-coder: Dory на Vast.ai, {card.label(a.model_version)}", name=name)
     progress.limit = budget
     ident, code, log, trouble = None, None, "", ""
     try:
@@ -436,7 +436,7 @@ def main(argv=None):
         progress.close(ok=False, text=f"Dory до адаптера не дошла: {why}")
         sys.exit(1)
     tag = launch.release_tag(a.model_version)
-    full = f"{NAME}-v{a.model_version}"
+    full = f"{NAME}-{card.label(a.model_version)}"
     label = f"Dory 2.0 4B на Vast: {json.dumps(seen.get('after', {}), ensure_ascii=False)}"
     hub = launch.to_hub(
         out, label, full, tag=tag, want=[f"{full}-lora/adapter_model.safetensors"], hf_repo=REPO

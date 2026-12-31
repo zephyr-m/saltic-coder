@@ -13,7 +13,7 @@ on:
         description: Номер версии на Kaggle, за которой следить без нового обучения (пусто — новое обучение)
         default: ""
       model_version:
-        description: Версия модели в имени на Hugging Face (0.3, 0.4…; пусто — номер ноутбука Kaggle)
+        description: Версия модели в имени на Hugging Face (full-v0.1, full-v0.2…; пусто — номер ноутбука Kaggle)
         default: ""
       collect_args:
         description: Доп. аргументы saltic_coder.collect (например --programs-repeat 3)

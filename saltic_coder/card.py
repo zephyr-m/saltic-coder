@@ -9,6 +9,19 @@ import re
 HEADING = "## Версии"
 
 
+FULL = "full-v"  # модель училась в полном размере, без сжатия: своя нумерация, full-v0.1, full-v0.2…
+
+
+def label(version):
+    """Имя версии в файлах, тегах и сообщениях: 0.7 → v0.7, full-v0.1 → full-v0.1."""
+    return version if version.startswith(FULL) else f"v{version}"
+
+
+def unlabel(name):
+    """Обратно: v0.7 → 0.7, full-v0.1 → full-v0.1."""
+    return name if name.startswith(FULL) else name.removeprefix("v")
+
+
 def _version(row):
     """Имя версии из строки таблицы: «| **v0.3** | …» → «v0.3»."""
     return row.strip().strip("|").split("|")[0].strip().strip("*").strip()
@@ -68,18 +81,20 @@ def row(version, what, s):
     if first := s.get("by_rung", {}).get("1"):  # ступень 1 — чтобы сравнивать со старыми версиями
         solved = f"{first['solved']} / {first['tasks']} · {solved}"
         passed = f"{pct(first['pass@1'])} · {passed}"
-    return f"| v{version} | {what} | {solved} | {passed} | {pct(s['compile_rate'])} |"
+    return f"| {label(version)} | {what} | {solved} | {passed} | {pct(s['compile_rate'])} |"
 
 
-MODEL = "saltic-coder-gemma4-e2b-v"
+MODEL = "saltic-coder-gemma4-e2b-"
 LINKS = "https://huggingface.co/Zephyr-M/saltic-coder"
-BENCH = re.compile(r"^bench/v(.+)\.json$")  # бенч каждой версии лежит на Hugging Face рядом с моделью
+BENCH = re.compile(
+    r"^bench/((?:full-)?v.+)\.json$"
+)  # бенч каждой версии лежит на Hugging Face рядом с моделью
 
 
 def order(version):
-    """Порядок версий: 0.4 < 0.4-r64-sft < 0.5 < 0.10."""
-    number, _, branch = version.partition("-")
-    return [int(x) for x in number.split(".")], branch
+    """Порядок версий: 0.4 < 0.4-r64-sft < 0.5 < 0.10 < full-v0.1: полные новее всех сжатых."""
+    number, _, branch = version.removeprefix(FULL).partition("-")
+    return version.startswith(FULL), [int(x) for x in number.split(".")], branch
 
 
 def _auto(text, name, body):
@@ -118,7 +133,7 @@ def compare(new, old, benches):
     )
     return "\n".join(
         [
-            f"**v{new} против v{old}**, общих задач {len(both)}: решено {s1} (было {s0}), pass@1 {p1} % (было {p0} %).",
+            f"**{label(new)} против {label(old)}**, общих задач {len(both)}: решено {s1} (было {s0}), pass@1 {p1} % (было {p0} %).",
             "",
             f"- Лучше (удачных попыток из 4): {moved(1) or 'ничего'}.",
             f"- Хуже: {moved(-1) or 'ничего'}.",
@@ -133,9 +148,9 @@ def refresh(text, benches):
         return text
     versions = sorted(benches, key=order)
     new, bench = versions[-1], benches[versions[-1]]
-    v = r"\d[\w.-]*?"
-    text = re.sub(rf"{MODEL}{v}(\.BF16\.gguf|-lora/)", rf"{MODEL}{new}\1", text)
-    text = re.sub(rf"(  - name: {MODEL}).+", rf"\g<1>{new}", text)
+    v = r"(?:full-)?v\d[\w.-]*?"
+    text = re.sub(rf"{MODEL}{v}(\.BF16\.gguf|-lora/)", rf"{MODEL}{label(new)}\1", text)
+    text = re.sub(rf"(  - name: {MODEL}).+", rf"\g<1>{label(new)}", text)
     first = [t for t in bench["tasks"] if t.get("rung", 1) == 1]
     tries = sum(t["n"] for t in first)
     for metric, value in (
@@ -144,9 +159,14 @@ def refresh(text, benches):
         ("compile_rate", sum(t["compiled"] for t in first) / tries),
     ):
         text = re.sub(rf"(type: {metric}\n\s+value: ).+", rf"\g<1>{100 * value:.1f}", text)
-    text = _auto(text, "chart", f"![v{new}]({LINKS}/resolve/main/charts/{MODEL}{new}.png)")
-    if len(versions) > 1:
-        text = _auto(text, "compare", compare(new, versions[-2], benches))
+    text = _auto(text, "chart", f"![{label(new)}]({LINKS}/resolve/main/charts/{MODEL}{label(new)}.png)")
+    kin = [
+        x for x in versions[:-1] if x.startswith(FULL) == new.startswith(FULL)
+    ]  # полные — только с полными
+    if kin:
+        text = _auto(text, "compare", compare(new, kin[-1], benches))
+    elif len(versions) > 1:
+        text = _auto(text, "compare", f"{label(new)} — первая в полном размере, сравнивать пока не с чем.")
     lines = []
     for rung in sorted({t.get("rung", 1) for t in bench["tasks"]}):
         part = [t for t in bench["tasks"] if t.get("rung", 1) == rung]
@@ -156,9 +176,11 @@ def refresh(text, benches):
             f"- **Ступень {rung}:** решено {len(part) - len(zero)} из {len(part)}, pass@1 {share} %. "
             f"Не решает: {_names(zero)}."
         )
-    text = _auto(text, "unsolved", "\n".join([f"v{new}:", "", *lines]))
+    text = _auto(text, "unsolved", "\n".join([f"{label(new)}:", "", *lines]))
     past = [_version(r) for r in rows(text)]
-    past = [p for p in past if re.match(r"v\d", p) and p not in (f"v{new}", "v0.1")]  # у v0.1 тега нет
+    past = [
+        p for p in past if re.match(r"(full-)?v\d", p) and p not in (label(new), "v0.1")
+    ]  # у v0.1 тега нет
     return _auto(
         text, "tags", "Прошлые версии — в тегах: " + ", ".join(f"[{p}]({LINKS}/tree/{p})" for p in past) + "."
     )

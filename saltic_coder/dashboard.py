@@ -84,9 +84,10 @@ def exam(log):
 
 
 def past(name, folder=BENCH, n=2):
-    """Последние n версий с полным бенчем, кроме этой: [(версия, решено)]."""
+    """Последние n версий с полным бенчем, кроме этой: [(версия, решено)]. Модели в полном размере
+    (full-v…) сравниваются только между собой, сжатые — между собой."""
     found = []
-    for f in folder.glob("v*.json"):
+    for f in folder.glob("full-v*.json" if " full-v" in name else "v*.json"):
         tasks = json.loads(f.read_text(encoding="utf-8"))["tasks"]
         if len(tasks) == brief.TASKS and not name.endswith(f" {f.stem}"):
             order = [int(x) for x in re.findall(r"\d+", f.stem)]

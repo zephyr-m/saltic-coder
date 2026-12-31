@@ -34,20 +34,26 @@ def benches(api, repo, files, local=None):
     """Бенчи версий с Hugging Face (bench/vX.json): версия → содержимое. local — путь в модели → файл здесь."""
     local = local or {}
     return {
-        m.group(1): json.loads(Path(local.get(f) or api.hf_hub_download(repo, f)).read_text(encoding="utf-8"))
+        card.unlabel(m.group(1)): json.loads(
+            Path(local.get(f) or api.hf_hub_download(repo, f)).read_text(encoding="utf-8")
+        )
         for f in files
         if (m := card.BENCH.match(f))
     }
 
 
-OURS = re.compile(r"^saltic-coder-gemma4-e2b-v([^/]+?)(-lora/.+|\.[A-Za-z0-9_]+\.gguf)$")
+OURS = re.compile(r"^saltic-coder-gemma4-e2b-((?:full-)?v[^/]+?)(-lora/.+|\.[A-Za-z0-9_]+\.gguf)$")
 
 
 def stale(files, version, tagged):
     """Лишнее в main: всё, кроме BF16 и адаптера версии version. Удаляем, только если файл лежит в теге своей
     версии (tagged: версия → файлы тега). BF16 ещё нет или в main есть версия новее — не трогаем ничего."""
-    number = lambda v: tuple(int(x) for x in re.match(r"[\d.]*\d", v).group().split("."))  # noqa: E731
-    found = {f: m.groups() for f in files if (m := OURS.match(f)) and m.group(1)[0].isdigit()}
+    number = lambda v: card.order(v)[:2]  # noqa: E731
+    found = {
+        f: (card.unlabel(m.group(1)), m.group(2))
+        for f in files
+        if (m := OURS.match(f)) and re.match(r"(full-)?v\d", m.group(1))
+    }
     if (version, ".BF16.gguf") not in found.values() or any(
         number(v) > number(version) for v, _ in found.values()
     ):
@@ -66,7 +72,8 @@ def tidy(api, repo, version):
 
     def tagged(v):
         if v not in cache:
-            cache[v] = set(api.list_repo_files(repo, revision=f"v{v}")) if f"v{v}" in tags else set()
+            tag = card.label(v)
+            cache[v] = set(api.list_repo_files(repo, revision=tag)) if tag in tags else set()
         return cache[v]
 
     gone = stale(api.list_repo_files(repo), version, tagged)
@@ -74,7 +81,7 @@ def tidy(api, repo, version):
         api.create_commit(
             repo,
             operations=[CommitOperationDelete(path_in_repo=f) for f in gone],
-            commit_message=f"В main только v{version}, прошлые версии — в тегах",
+            commit_message=f"В main только {card.label(version)}, прошлые версии — в тегах",
         )
     print(f"Hugging Face: убрано из main (осталось в тегах): {', '.join(gone) or 'ничего'}", flush=True)
     return gone

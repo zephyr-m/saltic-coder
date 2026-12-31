@@ -371,7 +371,7 @@ def hub_repo(train_args=""):
 def model_name(version, train_args=""):
     """Имя модели в Hugging Face: проект, база, версия модели (поколение: 0.2, 0.3…), не номер
     ноутбука Kaggle — там считаются и отменённые прогоны."""
-    return f"{SLUG}-{base_tag(train_args)}-v{version}"
+    return f"{SLUG}-{base_tag(train_args)}-{card.label(version)}"
 
 
 def hub_path(f, name):
@@ -385,7 +385,7 @@ def hub_path(f, name):
 
 def release_tag(model_version):
     """Тег версии на Hugging Face: у любой названной версии, и у промежуточной (v0.4-r64-sft, ZEP-192)."""
-    return f"v{model_version}" if model_version else None
+    return card.label(model_version) if model_version else None
 
 
 def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=(), hf_repo=HF_REPO):
@@ -447,7 +447,7 @@ def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=(), h
         from saltic_coder import hub  # noqa: PLC0415 — нужен только при выгрузке
 
         try:
-            hub.tidy(api, repo, tag.removeprefix("v"))
+            hub.tidy(api, repo, card.unlabel(tag))
         except Exception as e:  # модель уже выложена: уборка прогон не роняет, но видна
             kaggle_run._note("warning", f"уборка main на Hugging Face не прошла: {e}")
     return repo, lost
@@ -461,7 +461,7 @@ def past_exams(env=os.environ):
 
     try:
         repo = f"{HfApi(token=env['HF_TOKEN']).whoami()['name']}/{HF_REPO}"
-        got = snapshot_download(repo, allow_patterns="bench/v*.json", token=env["HF_TOKEN"])
+        got = snapshot_download(repo, allow_patterns="bench/*v*.json", token=env["HF_TOKEN"])
         shutil.copytree(Path(got) / "bench", dashboard.BENCH, dirs_exist_ok=True)
     except Exception as e:  # сравнение останется с версиями из репозитория
         kaggle_run._note("warning", f"баллы прошлых версий не скачаны: {type(e).__name__}")
@@ -528,7 +528,7 @@ def main(argv=None):
     version = a.attach
     past_exams()
     rival = "" if base_tag(a.train_args) == BASE_TAG else f" · {base_tag(a.train_args)}"
-    name = f"Saltic Coder{rival} v{a.model_version}" if a.model_version else f"Saltic Coder{rival}"
+    name = f"Saltic Coder{rival} {card.label(a.model_version)}" if a.model_version else f"Saltic Coder{rival}"
     if a.attach:
         kid = (
             f"{kaggle_run.USER}/{SLUG}/{a.attach}"  # без версии Kaggle берёт последнюю — она может быть не та
@@ -539,7 +539,7 @@ def main(argv=None):
         shutil.rmtree(work, ignore_errors=True)
         lora, sha, collect_args, train_args = None, "", a.collect_args, a.train_args
         telegram(
-            f"🚀 GitHub: прогон запущен{f', модель v{a.model_version}' if a.model_version else ''}",
+            f"🚀 GitHub: прогон запущен{f', модель {card.label(a.model_version)}' if a.model_version else ''}",
             silent=False,
         )
         if a.from_version:
