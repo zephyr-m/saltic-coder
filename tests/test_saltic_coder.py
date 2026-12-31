@@ -711,10 +711,10 @@ def test_plain_training_tells_stages_and_checks(monkeypatch):
     progress("running", log)
     progress("running", log)
     assert len(told) == 2
-    assert "13%, шаг 100 из 752" in told[1] and "0,45, первая проверка" in told[1]
+    assert "13%, шаг 100 из 752" in told[1] and "0,454, первая проверка" in told[1]
     log += "  ✔ ПРОВЕРКА на eval · этап 5/6 · шаг 200/752 (27%) · eval_loss 0.4100 ↓ лучше\n"
     progress("running", log)
-    assert "0,41, было 0,45, стало лучше" in told[2]
+    assert "0,410, было 0,454, стало лучше" in told[2]
     progress("running", log + "ЭТАП 6/6 · бенч после и сохранение  (с начала 99 мин)\n")
     assert told[3:] == ["▶️ Saltic Coder v9\nЭтап 6 из 6: бенч и файл модели"]
 
@@ -899,3 +899,18 @@ def test_probe_result_goes_to_telegram_once(monkeypatch, tmp_path):
     steps = {"до": {"a": [0, 4, 4], "b": [1, 4, 4]}, "после": {"a": [2, 4, 4], "b": [1, 4, 4]}}
     (tmp_path / "probe.json").write_text(json.dumps(steps), encoding="utf-8")
     assert "1 → 2 из 2" in launch.transfer(tmp_path) and launch.transfer(tmp_path / "нет") == ""
+
+
+def test_checkup_says_when_error_stands_still():
+    """ZEP-438: «было 0,38, стало 0,38, лучше» — числа и вывод не спорят, равенство — не «хуже»."""
+
+    def said(was, now):
+        line = "  ✔ ПРОВЕРКА на eval · этап 5/6 · шаг {0}/691 ({1}%) · eval_loss {2}\n"
+        text = brief.checkup(line.format(500, 72, was) + line.format(600, 87, now))[1]
+        return next(x for x in text.splitlines() if "незнакомых" in x)
+
+    start = "Ошибка на незнакомых файлах: "
+    assert said("0.3829", "0.3797") == start + "0,380, было 0,383, почти не изменилась"
+    assert said("0.3797", "0.3797") == start + "0,380, было 0,380, почти не изменилась"
+    assert said("0.3946", "0.3829") == start + "0,383, было 0,395, стало лучше"
+    assert said("0.3797", "0.4012") == start + "0,401, было 0,380, стало хуже, возможно, начала зубрить"

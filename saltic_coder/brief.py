@@ -26,6 +26,7 @@ POOL = re.compile(
 BATCH = re.compile(r"партия \d+ · задачи (.+?) · решено (\d+)/(\d+)")
 BENCH = re.compile(r"^\s*(?:бенч \d+/\d+ · )?([✓✗]) \S+ +pass", re.MULTILINE)
 TASKS = 50  # задач в бенче
+SAME = 0.005  # ошибка на незнакомых файлах сдвинулась меньше — «почти не изменилась» (ZEP-438)
 RECENT = 20  # партий самообучения в средней по свежим
 STEPS = ("загрузка модели", "бенч до обучения", "адаптер", "задачи", "обучение", "бенч и файл модели")
 LAST = "выкладка на Hugging Face"
@@ -132,8 +133,8 @@ def position(log):
     return n, None, ""
 
 
-def number(x):
-    return f"{float(x):.2f}".replace(".", ",")
+def number(x, digits=2):
+    return f"{float(x):.{digits}f}".replace(".", ",")
 
 
 def checkup(log):
@@ -151,9 +152,10 @@ def checkup(log):
         was = "первая проверка"
     else:
         past = checks[-2].group(4)
-        way = "лучше" if float(now) < float(past) else "хуже, возможно, начала зубрить"
-        was = f"было {number(past)}, стало {way}"
-    lines.append(f"Ошибка на незнакомых файлах: {number(now)}, {was}")
+        shift = float(now) - float(past)
+        way = "стало лучше" if shift < 0 else "стало хуже, возможно, начала зубрить"
+        was = f"было {number(past, 3)}, {'почти не изменилась' if abs(shift) < SAME else way}"
+    lines.append(f"Ошибка на незнакомых файлах: {number(now, 3)}, {was}")
     lines.append(f"Дальше: {STEPS[5]}, потом {LAST}")
     return len(checks), "\n".join(lines)
 
