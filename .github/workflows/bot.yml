@@ -1,0 +1,51 @@
+name: bot
+# Пульт обучения в Телеграме (bot/): проверка и выкладка на Cloudflare Workers.
+# Секреты: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID — выкладка; BOT_GITHUB_TOKEN — ключ, которым бот
+# жмёт Run workflow (только этот репозиторий, Actions: read and write); Телеграм — те же, что у обучения.
+# Ключа Cloudflare нет — только тесты.
+on:
+  push:
+    branches: [main]
+    paths: ["bot/**", ".github/workflows/bot.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: bot
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: bot
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test
+      - name: Выкладка и подключение к Телеграму
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
+        shell: bash
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_KEY: ${{ secrets.BOT_GITHUB_TOKEN }}
+        run: |
+          if [ -z "$GITHUB_KEY" ]; then echo "::error::Нет секрета BOT_GITHUB_TOKEN"; exit 1; fi
+          npx --yes wrangler@4 deploy | tee deploy.log
+          url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          if [ -z "$url" ]; then echo "::error::Cloudflare не дал адрес workers.dev"; exit 1; fi
+          # пропуск вебхука свой на каждую выкладку: по нему бот отличает Телеграм от чужих запросов
+          pass=$(openssl rand -hex 32); echo "::add-mask::$pass"
+          jq -n --arg t "$TELEGRAM_BOT_TOKEN" --arg c "$TELEGRAM_CHAT_ID" --arg g "$GITHUB_KEY" --arg w "$pass" \
+            '{TELEGRAM_BOT_TOKEN: $t, TELEGRAM_CHAT_ID: $c, GITHUB_TOKEN: $g, WEBHOOK_SECRET: $w}' \
+            | npx --yes wrangler@4 secret bulk
+          api="https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN"
+          curl -fsS "$api/setWebhook" -d url="$url" -d secret_token="$pass" \
+            -d 'allowed_updates=["message","callback_query"]' | jq -e .ok
+          curl -fsS "$api/setMyCommands" -H 'Content-Type: application/json' \
+            -d '{"commands":[{"command":"menu","description":"Пульт обучения"}]}' | jq -e .ok

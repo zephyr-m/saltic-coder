@@ -1,0 +1,1 @@
+{ "name": "saltic-coder-bot", "private": true, "type": "module", "scripts": { "test": "node --test" } }

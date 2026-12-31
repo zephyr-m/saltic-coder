@@ -1,4 +1,5 @@
 name: saltic-coder
+run-name: saltic-coder ${{ inputs.model_version }} ${{ inputs.train_args }}  # по имени видно, что идёт
 # Дообучение маленькой модели на Saltic (Gemma 4 E2B, Unsloth, QLoRA) на Kaggle с видеокартой.
 # Кнопка: Actions → saltic-coder → Run workflow (ветка — та, на которой жмёшь). Секреты: KAGGLE_API_TOKEN
 # или KAGGLE_USERNAME + KAGGLE_KEY; HF_TOKEN (запись) — модель уходит в Hugging Face. Вывод (бенч,

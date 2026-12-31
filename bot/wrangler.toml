@@ -1,0 +1,11 @@
+# Пульт обучения в Телеграме. Выкладывает .github/workflows/bot.yml, руками запускать не нужно.
+name = "saltic-coder-bot"
+main = "worker.js"
+compatibility_date = "2026-11-14"
+workers_dev = true
+
+[triggers]
+crons = ["*/10 * * * *"]   # раунд арены: Kaggle освободился — следующая модель
+
+[[kv_namespaces]]          # очередь раунда; хранилище создаётся само при первой выкладке
+binding = "STATE"

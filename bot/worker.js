@@ -1,0 +1,291 @@
+// Пульт обучения в Телеграме: кнопки → GitHub Actions → Kaggle. Сам ничего не учит и чисел не хранит:
+// они в saltic_coder/config.toml. Работает на Cloudflare Workers, просыпается от нажатия и раз в 10 минут.
+const REPO = "zephyr-m/saltic-coder";
+const HF = "https://huggingface.co";
+const BUSY = ["queued", "in_progress", "waiting", "requested", "pending"];
+const SELF_MINUTES = 150; // сколько идёт самообучение: столько учились Gemma v0.5 и Granite v0.2
+
+export const MODELS = {
+  gemma: { name: "Gemma", hf: "saltic-coder", args: "" },
+  granite: { name: "Granite", hf: "saltic-coder-granite-4.2-3b", args: "--model ibm-granite/granite-4.2-3b" },
+  dory: { name: "Dory", hf: "saltic-coder-dory-2.0-4b", paid: true },
+  smollm: {
+    name: "SmolLM",
+    hf: "saltic-coder-smollm3-3b",
+    args: "--model HuggingFaceTB/SmolLM3-3B",
+    wait: "SmolLM пока не готова: у неё другая разметка чата, сначала нужна правка кода.",
+  },
+};
+const STAGES = { base: "обучение с нуля", self: "самообучение" };
+
+const row = (...buttons) => buttons.map(([text, data]) => ({ text, callback_data: data }));
+const BACK = row(["Назад", "menu"]);
+
+async function json(url, init) {
+  const got = await fetch(url, init);
+  if (!got.ok) throw new Error(`${new URL(url).host} ответил ${got.status}`);
+  return got.status === 204 ? null : got.json();
+}
+
+const github = (env, path, init = {}) =>
+  json(`https://api.github.com/repos/${REPO}/${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "User-Agent": "saltic-coder-bot",
+    },
+  });
+
+const telegram = (env, method, body) =>
+  json(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+// Последние прогоны обучения; занято — если хоть один не закончен (и платный тоже).
+async function runs(env) {
+  const all = await Promise.all(
+    ["saltic-coder.yml", "vast.yml"].map((f) => github(env, `actions/workflows/${f}/runs?per_page=5`)),
+  );
+  const list = all.flatMap((x) => x.workflow_runs);
+  return { busy: list.find((r) => BUSY.includes(r.status)), last: all[0].workflow_runs[0] };
+}
+
+const order = (tag) => tag.match(/\d+/g).map(Number);
+const newer = (a, b) => order(b)[0] - order(a)[0] || order(b)[1] - order(a)[1];
+
+// Полные версии модели на Hugging Face, свежая первой. Репозитория ещё нет — пусто.
+async function versions(model) {
+  const got = await fetch(`${HF}/api/models/zephyr-m/${MODELS[model].hf}/refs`);
+  if ([401, 404].includes(got.status)) return [];
+  if (!got.ok) throw new Error(`Hugging Face ответил ${got.status}`);
+  const { tags } = await got.json();
+  return tags.map((t) => t.name).filter((t) => /^full-v\d+\.\d+$/.test(t)).sort(newer);
+}
+
+// Балл версии: на Hugging Face лежат задачи бенча, решена — если прошла хоть одна попытка.
+async function score(model, tag) {
+  const got = await fetch(`${HF}/zephyr-m/${MODELS[model].hf}/raw/${tag}/bench/${tag}.json`);
+  if (got.status === 404) return null;
+  if (!got.ok) throw new Error(`Hugging Face ответил ${got.status}`);
+  const { tasks } = await got.json();
+  return { solved: tasks.filter((t) => t.passed > 0).length, tasks: tasks.length };
+}
+
+// Номер ноутбука Kaggle, где лежит адаптер этой версии: он в подписи коммита на Hugging Face.
+async function notebook(model, tag) {
+  const commits = await json(`${HF}/api/models/zephyr-m/${MODELS[model].hf}/commits/${tag}?limit=5`);
+  const found = commits.map((c) => c.title.match(/версия Kaggle (\d+)/)).find(Boolean);
+  if (!found) throw new Error(`у ${tag} не найден номер ноутбука Kaggle`);
+  return found[1];
+}
+
+function next(tags) {
+  if (!tags.length) return "full-v0.1";
+  const [major, minor] = order(tags[0]);
+  return `full-v${major}.${minor + 1}`;
+}
+
+async function ceiling() {
+  const got = await fetch(`https://raw.githubusercontent.com/${REPO}/main/saltic_coder/config.toml`);
+  const found = got.ok && (await got.text()).match(/^max_usd\s*=\s*([\d.]+)/m);
+  if (!found) throw new Error("не прочитан потолок цены из config.toml");
+  return Number(found[1]).toFixed(2).replace(".", ",");
+}
+
+async function menu(env) {
+  const { busy } = await runs(env);
+  return {
+    text: `Кого учим?\n${busy ? `Сейчас занято: ${busy.display_title}` : "Kaggle свободен"}`,
+    keys: [
+      row(["Gemma", "m:gemma"], ["Granite", "m:granite"]),
+      row(["Dory", "m:dory"], ["SmolLM", "m:smollm"]),
+      row(["🏟 Арена", "arena"]),
+      row(["Что сейчас идёт", "now"]),
+    ],
+  };
+}
+
+async function pick(model) {
+  const { name, wait, paid } = MODELS[model];
+  if (wait) return { text: wait, keys: [BACK] };
+  const [tag] = await versions(model);
+  const got = tag && (await score(model, tag));
+  const past = tag ? `Последняя версия: ${tag}${got ? `, ${got.solved} из ${got.tasks}` : ""}` : "Полных версий ещё нет";
+  const keys = [row(["Обучение с нуля", `s:${model}:base`])];
+  if (tag && !paid) keys[0].push(...row(["Самообучение", `s:${model}:self`]));
+  return { text: `${name}. ${past}\nКакой этап?`, keys: [...keys, BACK] };
+}
+
+// Что именно уйдёт в GitHub. Одна и та же сборка и для сводки, и для запуска.
+export async function plan(model, stage) {
+  const { name, args, paid, wait } = MODELS[model];
+  if (wait) throw new Error(wait);
+  const tags = await versions(model);
+  const version = next(tags);
+  if (paid) {
+    if (stage !== "base") throw new Error(`${name}: самообучения пока нет`);
+    const lines = ["На Kaggle не хватает памяти", `Аренда Vast.ai, потолок $${await ceiling()}`];
+    const inputs = { look: "false", rehearse: "false", model_version: version };
+    return { name, version, stage, paid, lines, workflow: "vast.yml", inputs };
+  }
+  const inputs = { model_version: version, train_args: args };
+  const lines = [];
+  if (stage === "self") {
+    if (!tags.length) throw new Error(`${name}: сначала обучение с нуля`);
+    inputs.from_version = await notebook(model, tags[0]);
+    inputs.train_args = `${args} --grpo-minutes ${SELF_MINUTES}`.trim();
+    lines.push(`Поверх ${tags[0]}, ${SELF_MINUTES} минут`);
+  }
+  lines.push("Без сжатия, числа из config.toml", "Kaggle, бесплатно");
+  return { name, version, stage, lines, workflow: "saltic-coder.yml", inputs };
+}
+
+async function confirm(model, stage) {
+  const p = await plan(model, stage);
+  return {
+    text: `${p.name} ${p.version}, ${STAGES[stage]}\n${p.lines.join("\n")}`,
+    keys: [row([p.paid ? "Запустить за деньги" : "Запустить", `go:${model}:${stage}`], ["Отмена", "menu"])],
+  };
+}
+
+// Запуск. Второе нажатие подряд и занятый Kaggle отсекаются до GitHub.
+async function launch(env, model, stage) {
+  const { busy } = await runs(env);
+  if (busy) return { ok: false, text: `Не запускаю, уже идёт: ${busy.display_title}` };
+  if (await env.STATE.get("lock")) return { ok: false, text: "Уже запускаю, подожди пару минут" };
+  await env.STATE.put("lock", "1", { expirationTtl: 180 });
+  try {
+    const p = await plan(model, stage);
+    const body = JSON.stringify({ ref: "main", inputs: p.inputs });
+    await github(env, `actions/workflows/${p.workflow}/dispatches`, { method: "POST", body });
+    return { ok: true, text: `🚀 ${p.name} ${p.version}, ${STAGES[stage]}: отправлено в GitHub` };
+  } catch (e) {
+    await env.STATE.delete("lock");
+    throw e;
+  }
+}
+
+async function table() {
+  const rows = await Promise.all(
+    Object.entries(MODELS).map(async ([id, { name }]) => {
+      const tags = await versions(id);
+      const all = await Promise.all(tags.map(async (tag) => ({ tag, got: await score(id, tag) })));
+      const best = all.filter((x) => x.got).sort((a, b) => b.got.solved - a.got.solved)[0];
+      return { id, name, tags, best };
+    }),
+  );
+  const done = rows.filter((r) => r.best).sort((a, b) => b.best.got.solved - a.best.got.solved);
+  const lines = done.map(
+    (r, i) => `${i + 1}. ${r.name} ${r.best.tag}: ${r.best.got.solved} из ${r.best.got.tasks}`,
+  );
+  lines.push(...rows.filter((r) => !r.best).map((r) => `${r.name}: ${r.tags.length ? "балла нет" : "ещё не выходила"}`));
+  const fresh = rows.filter((r) => !r.tags.length && !MODELS[r.id].paid && !MODELS[r.id].wait).map((r) => r.id);
+  return { text: `🏟 Арена, полный размер\n${lines.join("\n")}`, fresh };
+}
+
+const queue = async (env) => JSON.parse((await env.STATE.get("queue")) || "[]");
+
+async function arena(env) {
+  const [{ text, fresh }, waiting] = await Promise.all([table(), queue(env)]);
+  const names = (ids) => ids.map((id) => MODELS[id].name).join(", ");
+  if (waiting.length)
+    return { text: `${text}\n\nРаунд идёт, ждут: ${names(waiting)}`, keys: [row(["Остановить раунд", "stop"]), BACK] };
+  const keys = fresh.length ? [row([`Запустить раунд: ${names(fresh)}`, "round"])] : [];
+  return { text: fresh.length ? text : `${text}\n\nНовых участников нет`, keys: [...keys, BACK] };
+}
+
+async function round(env) {
+  const { fresh } = await table();
+  await env.STATE.put("queue", JSON.stringify(fresh));
+  await env.STATE.delete("racing");
+  await advance(env);
+  return arena(env);
+}
+
+// Раз в 10 минут: Kaggle свободен — следующий из очереди. Прошлый участник упал — раунд стоит.
+export async function advance(env) {
+  const waiting = await queue(env);
+  const racing = await env.STATE.get("racing");
+  if (!waiting.length && !racing) return;
+  const { busy, last } = await runs(env);
+  if (busy || (await env.STATE.get("lock"))) return;
+  const say = (text) => telegram(env, "sendMessage", { chat_id: env.TELEGRAM_CHAT_ID, text });
+  if (racing && last?.conclusion !== "success") {
+    await env.STATE.delete("queue");
+    await env.STATE.delete("racing");
+    await say(`🏟 Раунд остановлен: ${MODELS[racing].name} не дошла до конца\n${last?.html_url ?? ""}`);
+    return;
+  }
+  if (!waiting.length) {
+    await env.STATE.delete("racing");
+    await say(`Раунд закончен\n\n${(await table()).text}`);
+    return;
+  }
+  const [model, ...rest] = waiting;
+  const got = await launch(env, model, "base");
+  if (!got.ok) return;
+  await env.STATE.put("queue", JSON.stringify(rest));
+  await env.STATE.put("racing", model);
+  await say(got.text);
+}
+
+// Живая сводка прогона: launch.py держит её в открытой задаче GitHub.
+async function now(env) {
+  const { busy } = await runs(env);
+  if (!busy) return { text: "Сейчас ничего не идёт", keys: [BACK] };
+  const [issue] = await github(env, "issues?labels=saltic-coder&state=open&per_page=1");
+  const notes = issue ? await github(env, `issues/${issue.number}/comments?per_page=100`) : [];
+  const brief = notes.at(-1)?.body.match(/```\n([\s\S]*?)\n```/)?.[1] ?? "Сводки ещё нет";
+  return { text: `${busy.display_title}\n\n${brief.slice(0, 3000)}\n\n${busy.html_url}`, keys: [row(["Обновить", "now"]), BACK] };
+}
+
+export async function press(env, data) {
+  const [what, model, stage] = data.split(":");
+  if (model && (!Object.hasOwn(MODELS, model) || (stage && !Object.hasOwn(STAGES, stage)))) return menu(env);
+  if (what === "m") return pick(model);
+  if (what === "s") return confirm(model, stage);
+  if (what === "go") return { text: (await launch(env, model, stage)).text, keys: [row(["Что сейчас идёт", "now"]), BACK] };
+  if (what === "arena") return arena(env);
+  if (what === "round") return round(env);
+  if (what === "stop") {
+    await env.STATE.delete("queue");
+    await env.STATE.delete("racing");
+    return { text: "Раунд остановлен. Кто уже учится, доучится.", keys: [BACK] };
+  }
+  return what === "now" ? now(env) : menu(env);
+}
+
+async function answer(env, update) {
+  const tap = update.callback_query;
+  const from = tap?.from ?? update.message?.from;
+  const chat = tap?.message?.chat ?? update.message?.chat;
+  const mine = [from?.id, chat?.id].every((id) => String(id) === String(env.TELEGRAM_CHAT_ID));
+  if (!mine || (!tap && !/^\/(start|menu)\b/.test(update.message?.text ?? ""))) return;
+  if (tap) await telegram(env, "answerCallbackQuery", { callback_query_id: tap.id }).catch(() => {});
+  let view;
+  try {
+    view = await press(env, tap?.data ?? "menu");
+  } catch (e) {
+    view = { text: `❌ Не вышло: ${e.message}`, keys: [BACK] };
+  }
+  const body = { chat_id: chat.id, text: view.text, reply_markup: { inline_keyboard: view.keys } };
+  if (!tap) return telegram(env, "sendMessage", body);
+  // «Обновить» без изменений Телеграм считает ошибкой, это не сбой
+  await telegram(env, "editMessageText", { ...body, message_id: tap.message.message_id }).catch(() => {});
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
+    if (request.method !== "POST" || !env.WEBHOOK_SECRET || secret !== env.WEBHOOK_SECRET)
+      return new Response("нет", { status: 403 });
+    ctx.waitUntil(answer(env, await request.json()));
+    return new Response("ok");
+  },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(advance(env));
+  },
+};
