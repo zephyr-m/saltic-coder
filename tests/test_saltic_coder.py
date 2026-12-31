@@ -914,3 +914,41 @@ def test_checkup_says_when_error_stands_still():
     assert said("0.3797", "0.3797") == start + "0,380, было 0,380, почти не изменилась"
     assert said("0.3946", "0.3829") == start + "0,383, было 0,395, стало лучше"
     assert said("0.3797", "0.4012") == start + "0,401, было 0,380, стало хуже, возможно, начала зубрить"
+
+
+def test_exam_score_goes_right_after_bench(monkeypatch):
+    # Given поток потерял заголовок этапа 6, When бенч закончен, Then баллы уходят один раз, до файла модели.
+    told = []
+    monkeypatch.setattr(launch, "telegram", lambda text, *a, **k: told.append(text))
+    progress = launch.Progress("прогон", env={}, name="Saltic Coder full-v0.1")
+    rungs = {"1": {"tasks": 14, "solved": 10}, "2": {"tasks": 36, "solved": 14}}
+    score = {
+        "tasks": 50,
+        "pass@1": 0.31,
+        "pass@4": 0.48,
+        "compile_rate": 0.755,
+        "solved": 24,
+        "by_rung": rungs,
+    }
+    before = json.dumps({**score, "solved": 0}, indent=2)
+    log = f"ЭТАП 2/6 · бенч до обучения  (с начала 1.0 мин)\n{before}\n"
+    progress("running", log)
+    log += "ЭТАП 5/6 · обучение  (с начала 9.4 мин)\n  этап 5/6 · шаг 690/691 (100%) · loss 0.3\n"
+    progress("running", log)
+    log += "бенч 1/50 · ✓ r1-hello pass 1/4  компиляция 2/4  согласие 0.25\n"
+    progress("running", log)
+    assert brief.position(log)[0] == 6 and told[-1].endswith("Этап 6 из 6: бенч и файл модели")
+    assert not any("🎓" in t for t in told)
+    whole = json.dumps(score, indent=2)
+    progress("running", log + whole[:60])  # сводка дописана не до конца
+    progress("running", log + whole)
+    progress("running", log + whole + "\n  · этап 6/6 · бенч закончен, адаптер LoRA сохранён\n")
+    assert [t for t in told if "🎓" in t] == [
+        (
+            "🎓 Saltic Coder full-v0.1\n"
+            "Бенч закончен: решено 24 из 50\n"
+            "Лёгкие задачи: 10 из 14, сложные: 14 из 36\n"
+            "С первой попытки решает 31%, код собирается в 76% попыток\n"
+            "Дальше: файл модели, потом выкладка на Hugging Face"
+        )
+    ]

@@ -91,6 +91,7 @@ class Progress:
         self.last = 0.0
         self.measured = set()  # какие замеры переноса уже ушли
         self.log, self.sent = "", 0  # последний лог и сколько порций уже показано в Телеграме
+        self.graded = False  # баллы бенча после обучения уже ушли
         self.stage = self.checked = 0  # о каком этапе и скольких проверках обычного обучения уже сказано
         if self.token and self.repo:
             run = (
@@ -166,6 +167,9 @@ class Progress:
                 self.measured.add(name)
                 self.event(f"🔬 {self.name}\nзамер {name}: {result}")
         self.steps()
+        if not self.graded and (score := brief.exam(self.log)):
+            self.graded = True
+            self.event(f"🎓 {self.name}\n{score}")
         done = max(dashboard.portions(self.log), default=0)
         if done > self.sent:
             stage, share, _ = brief.position(self.log)

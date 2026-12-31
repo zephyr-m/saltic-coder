@@ -122,6 +122,9 @@ def position(log):
         return n, *selflearn(part)
     if n == 5:
         step = last(SFT, part)
+        if step and BENCH.search(part, step.end()):  # заголовок этапа 6 потерялся в живом потоке
+            n, part = 6, part[step.end() :]
+    if n == 5:
         return (n, int(step.group(3)) / 100, f"шаг {step.group(1)}/{step.group(2)}") if step else (n, 0, "")
     if n == 6 and "готово за" in part:
         return n, 1, "файл модели собран"
@@ -158,6 +161,31 @@ def checkup(log):
     lines.append(f"Ошибка на незнакомых файлах: {number(now, 3)}, {was}")
     lines.append(f"Дальше: {STEPS[5]}, потом {LAST}")
     return len(checks), "\n".join(lines)
+
+
+def exam(log):
+    """Бенч после обучения закончен → текст с баллами; ещё идёт — "". Файл модели не ждём (ZEP-438).
+    Живой поток теряет куски лога, поэтому конец обучения — и заголовок этапа, и последний шаг."""
+    marks = [m for m in (last(STAGE, log), last(SFT, log)) if m]
+    stage = last(STAGE, log)
+    if not marks or (stage and int(stage.group(1)) < 5):
+        return ""
+    part, found = log[max(m.end() for m in marks) :], {}
+    for m in re.finditer(r'\{\s*"tasks": \d+', part):
+        try:
+            block = json.JSONDecoder().raw_decode(part[m.start() :])[0]
+        except ValueError:  # сводка ещё пишется или порвана потоком — баллы придут с итогом
+            continue
+        found = block if "by_rung" in block else found
+    if not found:
+        return ""
+    easy, hard = (found["by_rung"].get(k, {"solved": 0, "tasks": 0}) for k in "12")
+    return (
+        f"Бенч закончен: решено {found['solved']} из {found['tasks']}\n"
+        f"Лёгкие задачи: {easy['solved']} из {easy['tasks']}, сложные: {hard['solved']} из {hard['tasks']}\n"
+        f"С первой попытки решает {found['pass@1']:.0%}, код собирается в {found['compile_rate']:.0%} попыток\n"
+        f"Дальше: файл модели, потом {LAST}"
+    )
 
 
 def render(title, status, log, now=None):
