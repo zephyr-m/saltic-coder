@@ -15,8 +15,7 @@ beforeEach(() => {
   dispatched = [];
   env = { TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "7", GITHUB_TOKEN: "g", WEBHOOK_SECRET: "s", STATE: store() };
   globalThis.fetch = async (url, init) => {
-    if (url.endsWith("/sendDocument")) return sent.push(["sendDocument", init.body]), reply({ ok: true });
-    if (url.includes("/issues?")) return reply(world.note ? [{ number: 32 }] : []);
+    if (url.includes("/issues?")) return reply(world.note ? [{ number: 32, title: "saltic-coder: 31.12" }] : []);
     if (url.includes("/comments?")) return reply([{ body: world.note }, { body: "готово" }]);
     if (url.includes("api.telegram.org")) return sent.push([url.split("/").at(-1), JSON.parse(init.body)]), reply({ ok: true });
     if (url.endsWith("/dispatches")) return dispatched.push([url.match(/workflows\/(.+?)\//)[1], JSON.parse(init.body).inputs]), reply("", 204);
@@ -70,17 +69,26 @@ test("нет числа в config.toml — нет запуска", async () => {
   assert.deepEqual(dispatched, []);
 });
 
-test("лог приходит файлом, меню не трогается", async () => {
+test("лог: партия одной строкой, мусора нет, сбой сверху, влезает в сообщение", async () => {
   assert.match((await press(env, "log")).text, /Лога пока нет/);
-  world.runs = [{ status: "in_progress", display_title: "Gemma full-v0.2" }];
-  const lines = Array.from({ length: 200 }, (_, i) => `шаг ${i}`).join("\n");
-  world.note = `**run**\n\n\`\`\`\n▶️ 5. обучение\n      ▓░░ 8%\n⬜ 6. бенч\nобновлено в 18:01\n\`\`\`\n\n\`\`\`\n${lines}\n\`\`\``;
-  await post(tap("log"));
-  assert.deepEqual(sent.map(([m]) => m), ["answerCallbackQuery", "sendDocument"]);
-  const form = sent[1][1];
-  assert.equal(form.get("caption"), "🐣 Gemma full-v0.2 · обучение · 8%\nПоследние строки: 200 · 18:01");
-  assert.equal(form.get("document").name, "gemma-full-v0.2-log.txt");
-  assert.equal(await form.get("document").text(), lines);
+  world.runs = [{ status: "in_progress", display_title: "saltic-coder full-v0.2 --grpo-minutes 150" }];
+  const where = "  этап 5/6: 8% · порция 1: 56%";
+  const lines = [
+    `${where} · ⚖ судья · партия 43 · задачи range-span 4/4, reverse~named_program 0/4 · решено 4/8 · собралось 4/8`,
+    `${where} · шаг 43 · награда 0.5 · разброс 0.5345 · сила шага 0`,
+    "Unsloth: Removed 1 out of 120 samples. This prevents NaN loss during training.",
+    `  ⏱ этап 5/6: 14% · порция 1: 100% · порция закончена`,
+    "torch.OutOfMemoryError: CUDA out of memory",
+    "  этап 5/6 · шаг 10/90 (11%) · loss 0.41 · сила шага 1",
+  ];
+  const note = (l) => `**run**\n\n\`\`\`\n▶️ 5. обучение\n      ▓░░ 8%\n⬜ 6. бенч\nобновлено в 18:01\n\`\`\`\n\n\`\`\`\n${l.join("\n")}\n\`\`\``;
+  world.note = note(lines);
+  assert.equal(
+    (await press(env, "log")).text,
+    "🐣 Gemma full-v0.2 · обучение · 8% · 18:01\n❌ torch.OutOfMemoryError: CUDA out of memory\nпартия · решено · собралось\n43 · 4/8 · 4/8  ✗ reverse\nпорция закончена\nшаг 10/90 · ошибка 0.41",
+  );
+  world.note = note(Array(200).fill(lines[0].replace("reverse", "очень-длинное-имя-задачи-для-проверки-предела")));
+  assert.ok((await press(env, "log")).text.length < 4096);
 });
 
 test("v0.10 новее v0.9", async () => {

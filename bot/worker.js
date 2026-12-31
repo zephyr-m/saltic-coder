@@ -245,32 +245,56 @@ async function now(env) {
   return { text: `${busy.display_title}\n\n${brief.slice(0, 3000)}\n\n${busy.html_url}`, keys: [row(["Обновить", "now"]), BACK] };
 }
 
-// Хвост лога файлом: сколько строк держит launch.py (TAIL), столько и придёт. Прогон закончен — лог последнего.
+// Лог для чата: партия — одна короткая строка, наши строки хода остаются, мусор библиотек выпадает.
+// Сбои не фильтруются никогда и идут отдельно, сверху.
+const CRASH =
+  /^\S*(?:Error|Exception|Interrupt)\b|^Traceback|out of memory|^Killed|(?:loss|награда|разброс|сила шага) nan/i;
+const OURS = /^(?:[·⏱▶✓✗🔬📈🎓⚖]|этап|ЭТАП|бенч|замер|стажировка|порция|ПРОВЕРКА|шаг)/u;
+export function digest(tail) {
+  const crashes = [];
+  const steps = [];
+  let table = false;
+  for (const raw of tail.split("\n")) {
+    const line = raw.trim();
+    if (CRASH.test(line)) crashes.push(`❌ ${line.slice(0, 300)}`);
+    if (!OURS.test(line)) continue;
+    const batch = line.match(/партия (\d+) · задачи (.+?) · решено (\d+\/\d+) · собралось (\d+\/\d+)/);
+    const step = line.match(/шаг (\d+\/\d+) \(\d+%\) · (eval_loss|loss) ([\d.]+)/);
+    if (batch) {
+      const zero = batch[2].split(", ").filter((t) => / 0\/\d+$/.test(t)).map((t) => t.split(/[~ ]/)[0]);
+      const failed = zero.length ? `  ✗ ${[...new Set(zero)].join(", ")}` : "";
+      steps.push(`${batch[1]} · ${batch[3]} · ${batch[4]}${failed}`);
+      table = true;
+    } else if (step) steps.push(`шаг ${step[1]} · ошибка${step[2] === "eval_loss" ? " на незнакомых" : ""} ${step[3]}`);
+    else if (!/· награда /.test(line))
+      steps.push(line.replace(/^[·⏱] /, "").replace(/^этап \d\/\d(?:: \d+%)? · (?:порция \d+: \d+% · )?/, "").slice(0, 200));
+  }
+  return { crashes: crashes.slice(-5), steps, table };
+}
+
+// Хвост лога (launch.py держит его в задаче GitHub) одним сообщением. Прогон закончен — лог последнего.
 async function log(env) {
+  const keys = [row(["Обновить", "log"]), BACK];
   const [{ busy, last }, [issue]] = await Promise.all([
     runs(env),
     github(env, "issues?labels=saltic-coder&state=all&per_page=1"),
   ]);
   const notes = issue ? await github(env, `issues/${issue.number}/comments?per_page=100`) : [];
   const note = notes.findLast((n) => n.body.includes("\n```\n\n```\n"));
-  const [brief, tail] = note?.body.split("\n```\n\n```\n") ?? [];
-  const text = tail?.replace(/\n```\s*$/, "").trim();
-  if (!text) return { text: "Лога пока нет: прогон ещё не начал писать", keys: [row(["Ещё раз", "log"]), BACK] };
-  const title = (busy ?? last)?.display_title ?? "saltic-coder";
-  const stage = brief.match(/▶️ (?:\d+\. )?(.+)/)?.[1];
-  const share = brief.match(/▶️.*\n\s*[▓░]+ (\d+%)/)?.[1];
-  const at = brief.match(/обновлено в ([\d:]+)/)?.[1];
-  const caption = [
-    `🐣 ${[title, stage, share].filter(Boolean).join(" · ")}`,
-    `Последние строки: ${text.split("\n").length}${at ? ` · ${at}` : ""}`,
-  ].join("\n");
-  const form = new FormData();
-  form.set("chat_id", env.TELEGRAM_CHAT_ID);
-  form.set("caption", caption.slice(0, 1000));
-  const name = title.toLowerCase().replace(/[^a-zа-яё0-9.]+/g, "-").replace(/^-|-$/g, "");
-  form.set("document", new Blob([text], { type: "text/plain; charset=utf-8" }), `${name}-log.txt`);
-  await json(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendDocument`, { method: "POST", body: form });
-  return null; // меню остаётся как было
+  if (!note) return { text: "Лога пока нет: прогон ещё не начал писать", keys };
+  const [brief, tail] = note.body.split("\n```\n\n```\n");
+  const title = `${issue.title} ${(busy ?? last)?.display_title ?? ""}`;
+  const model = Object.values(MODELS).find((m) => title.includes(m.name) || (m.args && title.includes(m.args)));
+  const head = [
+    `🐣 ${[(model ?? MODELS.gemma).name, title.match(/full-v\d+\.\d+/)?.[0]].filter(Boolean).join(" ")}`,
+    brief.match(/▶️ (?:\d+\. )?(.+)/)?.[1],
+    brief.match(/▶️.*\n\s*[▓░]+ (\d+%)/)?.[1],
+    brief.match(/обновлено в ([\d:]+)/)?.[1],
+  ];
+  const { crashes, steps, table } = digest(tail.replace(/\n```\s*$/, ""));
+  const top = [head.filter(Boolean).join(" · "), ...crashes, ...(table ? ["партия · решено · собралось"] : [])].join("\n");
+  while (steps.length && top.length + steps.join("\n").length > 4000) steps.shift(); // предел Телеграма — 4096
+  return { text: `${top}\n${steps.join("\n") || "Строк хода пока нет"}`, keys };
 }
 
 export async function press(env, data) {
@@ -303,7 +327,6 @@ async function answer(env, update) {
   } catch (e) {
     view = { text: `❌ Не вышло: ${e.message}`, keys: [BACK] };
   }
-  if (!view) return;
   const body = { chat_id: chat.id, text: view.text, reply_markup: { inline_keyboard: view.keys } };
   if (!tap) return telegram(env, "sendMessage", body);
   // «Обновить» без изменений Телеграм считает ошибкой, это не сбой
