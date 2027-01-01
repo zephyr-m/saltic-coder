@@ -406,7 +406,7 @@ def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=(), h
 
     api = HfApi(token=token)
     repo = f"{api.whoami()['name']}/{hf_repo}"
-    api.create_repo(repo, private=True, exist_ok=True)
+    api.create_repo(repo, private=False, exist_ok=True)  # открытые: пульт читает баллы без ключа (ZEP-429)
     ops = [CommitOperationAdd(path_in_repo=hub_path(f, name), path_or_fileobj=f) for f in files]
     bench = next(iter(sorted(out.rglob("bench_after.json"))), None) if tag and card_row else None
     if bench:

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       args:
-        description: Аргументы saltic_coder.hub (--rename СТАРОЕ=НОВОЕ, --rename-dir, --card)
+        description: Аргументы saltic_coder.hub (--rename СТАРОЕ=НОВОЕ, --rename-dir, --card, --open МОДЕЛЬ)
         default: --card
 permissions:
   contents: read

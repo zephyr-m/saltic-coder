@@ -104,8 +104,14 @@ def main(argv=None):
         help="убрать из main файлы с префиксом",
     )
     ap.add_argument("--tidy", metavar="ВЕРСИЯ", help="оставить в main только эту версию: BF16 и адаптер")
+    ap.add_argument("--open", metavar="МОДЕЛЬ", help="открыть репозиторий модели для всех, больше ничего")
     a = ap.parse_args(argv)
     api = HfApi(token=os.environ["HF_TOKEN"])
+    if a.open:
+        repo = f"{api.whoami()['name']}/{a.open}"
+        api.update_repo_settings(repo, private=False)
+        print(f"открыт для всех: https://huggingface.co/{repo}", flush=True)
+        return
     repo = f"{api.whoami()['name']}/{HF_REPO}"
     files = api.list_repo_files(repo)
     pairs = moves(files, [r.split("=", 1) for r in a.rename], [r.split("=", 1) for r in a.rename_dir])

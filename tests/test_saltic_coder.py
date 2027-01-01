@@ -487,6 +487,20 @@ def test_hub_moves_tag_writes_row_and_checks_files(tmp_path, monkeypatch):
     sent = next(o for o in ops if o.path_in_repo == "bench/v0.4-r64-sft.json")
     assert "секрет" not in Path(sent.path_or_fileobj).read_text(encoding="utf-8")
     assert lost == ["m.BF16.gguf"]
+    assert api.create_repo.call_args.kwargs["private"] is False  # закрытую модель не видно в арене
+
+
+def test_hub_opens_one_model_and_changes_nothing_else(monkeypatch):
+    pytest.importorskip("huggingface_hub")
+    from saltic_coder import hub  # noqa: PLC0415
+
+    api = mock.MagicMock()
+    api.whoami.return_value = {"name": "Z"}
+    monkeypatch.setenv("HF_TOKEN", "t")
+    monkeypatch.setattr(hub, "HfApi", lambda token: api)
+    hub.main(["--open", "saltic-coder-smollm3-3b"])
+    api.update_repo_settings.assert_called_once_with("Z/saltic-coder-smollm3-3b", private=False)
+    api.create_commit.assert_not_called()
 
 
 def bench_of(**passed):
