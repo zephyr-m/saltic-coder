@@ -40,7 +40,8 @@
         if ([int]($driver -split '\.')[0] -lt 580) { throw "СТОП: драйвер $driver старый, нужен 580 или новее: nvidia.com/drivers." }
         if ([int]$free -lt 21000) { throw "СТОП: на карте свободно $free МБ, нужно 21000. Закрой игры и браузер, запусти эту же команду ещё раз." }
         $disk = [math]::Floor((Get-PSDrive $env:SystemDrive[0]).Free / 1GB)
-        if (-not $state -and $disk -lt 40) { throw "СТОП: на диске $env:SystemDrive свободно $disk ГБ, нужно 40." }
+        $need = if ($env:DORY_DISK) { [int]$env:DORY_DISK } else { 40 }  # 0 — если Docker хранит данные на другом диске
+        if (-not $state -and $disk -lt $need) { throw "СТОП: на диске $env:SystemDrive свободно $disk ГБ, нужно $need." }
         $ram = [math]::Floor([long](docker info --format '{{.MemTotal}}') / 1GB)
         if ($ram -lt 11) { Say "ВНИМАНИЕ: у Docker только $ram ГБ памяти, может не хватить. Как добавить: README.md рядом со скриптом." }
 
