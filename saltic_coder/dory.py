@@ -197,6 +197,9 @@ def probe(model, lora, train, pad, a, device):
     if not math.isfinite(loss) or not alive:
         raise SystemExit(f"проба не прошла: loss {loss}, живых градиентов {alive} из {len(lora)}")
     peak = torch.cuda.max_memory_allocated() / 2**30 if device == "cuda" else 0
+    if a.keep and device == "cuda" and peak > 0.95 * torch.cuda.get_device_properties(0).total_memory / 2**30:
+        # Windows молча занимает обычную память вместо ошибки, и обучение идёт в десятки раз дольше
+        raise SystemExit(f"карты не хватает: на пике {peak:.0f} ГБ. Нужно меньше токенов за раз (--tokens)")
     note(f"проба самого тяжёлого шага прошла: loss {loss:.3f}, памяти на пике {peak:.0f} ГБ")
 
 
@@ -211,6 +214,22 @@ def adam(lora, lr):
     raise SystemExit(f"незнакомый оптимизатор в config.toml: {TRAIN['optimizer']}")
 
 
+def save_point(path, lora, optimizer, **rest):
+    """Точка сохранения целиком или никак: обрыв во время записи не портит прошлую."""
+    fresh = path.with_suffix(".new")
+    torch.save({"lora": [p.detach().cpu() for p in lora], "optimizer": optimizer.state_dict(), **rest}, fresh)
+    fresh.replace(path)
+
+
+def load_point(path, lora, optimizer):
+    point = torch.load(path, map_location="cpu", weights_only=False)
+    with torch.no_grad():
+        for p, was in zip(lora, point.pop("lora"), strict=True):
+            p.copy_(was)
+    optimizer.load_state_dict(point.pop("optimizer"))
+    return point
+
+
 def fit(model, lora, train, held, pad, a, device):
     order = list(range(len(train)))
     random.Random(SEED).shuffle(order)
@@ -220,7 +239,14 @@ def fit(model, lora, train, held, pad, a, device):
     optimizer = adam(lora, a.lr)
     note(f"шагов: {total}, по {GROUP} примеров в шаге; шаг обучения до {a.lr:g}")
     began, best, recent, stats = time.time(), None, [], {}
-    step = 0
+    step, spent, point = 0, 0.0, a.out / "point.pt"
+    if a.keep and point.exists():
+        was = load_point(point, lora, optimizer)
+        if was["total"] != total:
+            raise SystemExit(f"точка сохранения от другого обучения: там шагов {was['total']}, здесь {total}")
+        step, best, stats, spent = was["step"], was["best"], was["stats"], was["minutes"]
+        note(f"продолжаю с шага {step} из {total}")
+    first = step
     while step < total:
         now = rate(step, total, a.lr, warmup)
         for g in optimizer.param_groups:
@@ -246,7 +272,16 @@ def fit(model, lora, train, held, pad, a, device):
             best = seen if best is None else min(best, seen)
             stats["eval_loss"] = seen
             print(f"  ✔ ПРОВЕРКА на eval · {head} · eval_loss {seen:.4f}{trend}", flush=True)
-    return stats | {"steps": total, "minutes": (time.time() - began) / 60}
+            if a.keep:
+                minutes = spent + (time.time() - began) / 60
+                save_point(
+                    point, lora, optimizer, total=total, step=step, best=best, stats=stats, minutes=minutes
+                )
+                note(f"сохранено на шаге {step}: после обрыва продолжу отсюда")
+        if a.keep and step == first + 20:
+            left = (time.time() - began) / 20 * (total - step) / 60
+            note(f"скорость понятна: обучению осталось примерно {left:.0f} мин")
+    return stats | {"steps": total, "minutes": spent + (time.time() - began) / 60}
 
 
 def rehearse(tokenizer, a):
@@ -293,6 +328,10 @@ def main(argv=None):
         "--check", type=int, default=TRAIN["check_every"], help="проверка на eval раз в столько шагов"
     )
     ap.add_argument("--bench-n", type=int, default=EXAM["n"])
+    ap.add_argument("--bench-rows", type=int, default=100, help="ответов бенча на карте за раз")
+    ap.add_argument(
+        "--keep", action="store_true", help="сохраняться при каждой проверке и продолжать с места"
+    )
     ap.add_argument("--kernel", default="fla", choices=("fla", "torch"))
     ap.add_argument("--rehearse", action="store_true", help="проверить библиотеки и данные без видеокарты")
     a = ap.parse_args(argv)
@@ -320,7 +359,11 @@ def main(argv=None):
     probe(model, lora, train, pad, a, device)
 
     stage(2, "бенч до обучения", "точка отсчёта: что модель умеет на Saltic сейчас")
-    bench(answers(model, tokenizer, a.bench_n), a.compiler, report=a.out / "bench_before.json", **judge)
+    if a.keep and (a.out / "bench_before.json").exists():
+        note("уже сдан до обрыва, второй раз не нужен")
+    else:
+        ready = answers(model, tokenizer, a.bench_n, a.bench_rows)
+        bench(ready, a.compiler, report=a.out / "bench_before.json", **judge)
 
     stage(3, f"LoRA r={a.lora_r}", "адаптер уже надет и пока равен нулю: учим его, а не всю модель")
     stage(4, "данные", "пары «задача → код на Saltic», те же, что у Gemma и Granite")
@@ -334,7 +377,8 @@ def main(argv=None):
     stage(6, "сохранение и бенч после", "сначала адаптер на диск, потом сравнить с этапом 2")
     model.save_pretrained(a.out / "lora")
     tokenizer.save_pretrained(a.out / "lora")
-    bench(answers(model, tokenizer, a.bench_n), a.compiler, report=a.out / "bench_after.json", **judge)
+    ready = answers(model, tokenizer, a.bench_n, a.bench_rows)
+    bench(ready, a.compiler, report=a.out / "bench_after.json", **judge)
     note(f"готово за {(time.time() - T0) / 60:.0f} мин")
 
 
