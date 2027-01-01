@@ -1,7 +1,7 @@
 #!/bin/bash
 # Обучение Dory на домашней видеокарте, внутри контейнера (ZEP-429). Как запускать: home/README.md.
 # Ключей здесь нет и не нужно: всё скачивается из открытых мест, итог остаётся файлом result.zip.
-# Оборвалось — та же команда docker start: готовые шаги пропускаются, обучение идёт с последнего сохранения.
+# Оборвалось — та же команда из home/README.md: готовые шаги пропускаются, обучение идёт с последнего сохранения.
 set -eo pipefail
 export PATH=/opt/conda/bin:$PATH PIP_BREAK_SYSTEM_PACKAGES=1 PIP_ROOT_USER_ACTION=ignore
 TOKENS=6144  # токенов на карте за раз, одобрено Зефиром 01.01.2027: у 3090 24 ГБ. Примеров на шаг это не меняет
@@ -55,7 +55,7 @@ bash remote.sh 2>&1 | tee -a /result/live.log
 code=$(cat done)
 if [ -n "$REHEARSAL" ]; then exit "$code"; fi
 if [ "$code" != 0 ]; then
-  echo "Не дошло до конца, код $code. Лог: live.log. Продолжить с места обрыва: docker start -a dory"
+  echo "Не дошло до конца, код $code. Лог: live.log. Та же команда продолжит с последнего сохранения."
   exit "$code"
 fi
 say "итог в один файл"
@@ -69,4 +69,4 @@ with zipfile.ZipFile("/result/result.zip", "w", zipfile.ZIP_STORED) as z:
         if f.is_file() and not f.name.startswith("point."):
             z.write(f, f.relative_to("out"))
 PY
-echo "✅ ГОТОВО. Отправь Зефиру файл result.zip, он в папке, откуда запускали."
+echo "✅ ГОТОВО. Отправь Зефиру файл result.zip, он в папке dory."

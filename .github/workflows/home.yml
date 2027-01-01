@@ -16,9 +16,39 @@ jobs:
       - name: Тот же образ, тот же скрипт
         run: |
           image=$(sed -n 's/^IMAGE = "\([^"]*\)".*/\1/p' saltic_coder/vast.py)
-          grep -q "$image" home/README.md || { echo "::error::образ в home/README.md разошёлся с vast.py"; exit 1; }
+          grep -q "$image" home/dory.ps1 || { echo "::error::образ в home/dory.ps1 разошёлся с vast.py"; exit 1; }
           docker run --name dory -e REHEARSAL=1 -e COMMIT="$GITHUB_SHA" -v "$PWD/home:/result" "$image" bash /result/dory.sh
       - name: Второй запуск продолжает, а не начинает заново
         run: |
           docker start -a dory | tee again.log
           ! grep -q "учебные данные" again.log
+  windows:  # одна команда на настоящей Windows; docker и видеокарта подставные
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $fake = "$env:RUNNER_TEMP\fake"; New-Item -ItemType Directory $fake | Out-Null
+          $calls = "$fake\calls.txt"
+          Set-Content "$fake\docker.cmd" -Encoding ascii "@echo off`r`necho %*>>`"$calls`"`r`nif `"%1`"==`"info`" echo 17179869184`r`nif `"%1`"==`"wait`" echo 1`r`nexit /b 0"
+          $env:PATH = "$fake;$env:PATH"
+          function Card($free) { Set-Content "$fake\nvidia-smi.cmd" -Encoding ascii "@echo NVIDIA GeForce RTX 3090, 591.44, $free" }
+          # как у друга: текст скачан, выполнен отдельным powershell
+          $script = "irm https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/home/dory.ps1 | iex"
+
+          Card 9000
+          $busy = (cmd /c "powershell -c `"$script`" 2>&1") -join ' '
+          $busy
+          if ($LASTEXITCODE -eq 0 -or $busy -notmatch '21000' -or (Test-Path $HOME\dory)) { throw 'занятая карта не остановила' }
+
+          Card 23500
+          powershell -c $script
+          if ($LASTEXITCODE -ne 0) { throw 'команда не прошла' }
+          foreach ($i in 1..20) { Start-Sleep 1; if ((Get-Content $calls) -match '^wait dory') { break } }
+          Get-Content $calls
+          if (-not ((Get-Content $calls) -match '^run -d --name dory --gpus all .*:/result pytorch/pytorch\S+ bash /result/dory.sh$')) { throw 'обучение не запустилось' }
+          if (-not ((Get-Content $calls) -match '^wait dory')) { throw 'окно не дождалось конца' }
+          if ((Get-Item $HOME\dory\dory.sh).Length -lt 1000) { throw 'скрипт обучения не скачался' }
+          exit 0

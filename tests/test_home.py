@@ -11,8 +11,8 @@ HOME = Path(__file__).resolve().parents[1] / "home"
 
 def test_same_image_as_on_vast():
     # Given образ один на все карты, When он меняется в vast.py, Then инструкция не отстаёт молча.
-    guide = (HOME / "README.md").read_text(encoding="utf-8")
-    assert guide.count(vast.IMAGE) == 3
+    for name in ("README.md", "dory.ps1"):
+        assert (HOME / name).read_text(encoding="utf-8").count(vast.IMAGE) == 1
     script = (HOME / "dory.sh").read_bytes()
     assert b"\r" not in script and b"--keep" in script
 
