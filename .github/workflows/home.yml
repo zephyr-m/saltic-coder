@@ -37,6 +37,9 @@ jobs:
           function Card($free) { Set-Content "$fake\nvidia-smi.cmd" -Encoding ascii "@echo NVIDIA GeForce RTX 3090, 591.44, $free" }
           $script = "irm https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/home/dory.ps1 | iex"
 
+          foreach ($d in 'C:\Android', 'C:\hostedtoolcache\windows\CodeQL', 'C:\Program Files\dotnet') { cmd /c rmdir /s /q $d }  # room for the disk check
+          (Get-PSDrive C).Free / 1GB
+
           Card 9000
           $busy = (cmd /c "powershell -c `"$script`" 2>&1") -join ' '
           $busy
