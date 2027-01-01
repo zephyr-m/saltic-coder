@@ -96,3 +96,7 @@ ruff check .
 pytest
 python -m saltic_coder.bench --self-test --compiler "$(tools/install_saltic.sh)"
 ```
+
+## Лицензия
+
+[Apache 2.0](LICENSE): бери, меняй, используй где угодно, сохрани только упоминание автора.
