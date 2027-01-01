@@ -113,6 +113,22 @@ def slim(bench):
     return {"tasks": [{k: t[k] for k in keys if k in t} for t in bench["tasks"]]}
 
 
+def tally(bench):
+    """Сводка бенча из счёта по задачам — как её печатает прогон: для строки таблицы «Версии»."""
+
+    def part(tasks):
+        tries = sum(t["n"] for t in tasks)
+        return {
+            "tasks": len(tasks),
+            "solved": sum(t["passed"] > 0 for t in tasks),
+            "pass@1": sum(t["passed"] for t in tasks) / tries,
+            "compile_rate": sum(t["compiled"] for t in tasks) / tries,
+        }
+
+    tasks = bench["tasks"]
+    return part(tasks) | {"by_rung": {"1": part([t for t in tasks if t.get("rung", 1) == 1])}}
+
+
 def _names(tasks):
     return ", ".join(f"`{t['id'].split('-', 1)[1]}`" for t in tasks) or "таких нет"
 
@@ -141,16 +157,17 @@ def compare(new, old, benches):
     )
 
 
-def refresh(text, benches):
+def refresh(text, benches, model=MODEL, links=LINKS):
     """Автоматические части карточки (ZEP-199) — от самой новой версии с бенчем: имя модели и файлов, команды
-    запуска, метаданные, сравнение с прошлой версией, нерешённое. benches: версия → bench_after.json."""
+    запуска, метаданные, сравнение с прошлой версией, нерешённое. benches: версия → bench_after.json;
+    model — начало имён файлов модели, links — её страница: по умолчанию Gemma."""
     if not benches:
         return text
     versions = sorted(benches, key=order)
     new, bench = versions[-1], benches[versions[-1]]
     v = r"(?:full-)?v\d[\w.-]*?"
-    text = re.sub(rf"{MODEL}{v}(\.BF16\.gguf|-lora/)", rf"{MODEL}{label(new)}\1", text)
-    text = re.sub(rf"(  - name: {MODEL}).+", rf"\g<1>{label(new)}", text)
+    text = re.sub(rf"{re.escape(model)}{v}(\.BF16\.gguf|-lora/)", rf"{model}{label(new)}\1", text)
+    text = re.sub(rf"(  - name: {re.escape(model)}).+", rf"\g<1>{label(new)}", text)
     first = [t for t in bench["tasks"] if t.get("rung", 1) == 1]
     tries = sum(t["n"] for t in first)
     for metric, value in (
@@ -159,7 +176,7 @@ def refresh(text, benches):
         ("compile_rate", sum(t["compiled"] for t in first) / tries),
     ):
         text = re.sub(rf"(type: {metric}\n\s+value: ).+", rf"\g<1>{100 * value:.1f}", text)
-    text = _auto(text, "chart", f"![{label(new)}]({LINKS}/resolve/main/charts/{MODEL}{label(new)}.png)")
+    text = _auto(text, "chart", f"![{label(new)}]({links}/resolve/main/charts/{model}{label(new)}.png)")
     kin = [
         x for x in versions[:-1] if x.startswith(FULL) == new.startswith(FULL)
     ]  # полные — только с полными
@@ -179,11 +196,10 @@ def refresh(text, benches):
     text = _auto(text, "unsolved", "\n".join([f"{label(new)}:", "", *lines]))
     past = [_version(r) for r in rows(text)]
     past = [
-        p for p in past if re.match(r"(full-)?v\d", p) and p not in (label(new), "v0.1")
-    ]  # у v0.1 тега нет
-    return _auto(
-        text, "tags", "Прошлые версии — в тегах: " + ", ".join(f"[{p}]({LINKS}/tree/{p})" for p in past) + "."
-    )
+        p for p in past if re.match(r"(full-)?v\d", p) and p != label(new) and (p != "v0.1" or model != MODEL)
+    ]  # у v0.1 Gemma тега нет
+    tags = "Прошлые версии — в тегах: " + ", ".join(f"[{p}]({links}/tree/{p})" for p in past) + "."
+    return _auto(text, "tags", tags if past else "Прошлых версий пока нет.")
 
 
 def expected(name, train_args):

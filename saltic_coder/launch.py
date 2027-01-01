@@ -429,7 +429,12 @@ def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=(), h
                 try:
                     here = {f"bench/{tag}.json": bench}
                     seen = {*api.list_repo_files(repo), *here}
-                    new = card.refresh(new, hub.benches(api, repo, seen, here))
+                    new = card.refresh(
+                        new,
+                        hub.benches(api, repo, seen, here),
+                        model=name.removesuffix(tag),
+                        links=f"https://huggingface.co/{repo}",
+                    )
                 except Exception as e:  # модель важнее карточки
                     kaggle_run._note("warning", f"карточка обновлена только таблицей версий: {e}")
             if new != old:
@@ -451,7 +456,7 @@ def to_hub(out, label, name, env=os.environ, tag=None, card_row=None, want=(), h
         from saltic_coder import hub  # noqa: PLC0415 — нужен только при выгрузке
 
         try:
-            hub.tidy(api, repo, card.unlabel(tag))
+            hub.tidy(api, repo, card.unlabel(tag), model=name.removesuffix(tag))
         except Exception as e:  # модель уже выложена: уборка прогон не роняет, но видна
             kaggle_run._note("warning", f"уборка main на Hugging Face не прошла: {e}")
     return repo, lost

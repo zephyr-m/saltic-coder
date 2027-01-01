@@ -20,6 +20,43 @@ from saltic_coder import card
 from saltic_coder.launch import HF_REPO
 
 CARD = Path(__file__).resolve().parent / "MODEL_CARD.md"
+KIN_CARD = CARD.with_name("MODEL_CARD_KIN.md")  # одна заготовка на все модели, кроме Gemma: {{…}} — отсюда
+KIN = {
+    "granite-4.2-3b": {
+        "NAME": "Granite",
+        "BASE_NAME": "IBM Granite 4.2 3B",
+        "BASE": "ibm-granite/granite-4.2-3b",
+        "SIZE": "7,3 ГБ",
+        # без этого шаблон Granite включает размышления, а училась она без них
+        "FLAGS": """ \\\n  --chat-template-kwargs '{"enable_thinking":false}'""",
+        "rows": {
+            "0.1": "проба: обучение с нуля, основа сжата до 4 бит",
+            "0.2": "самообучение поверх v0.1, 2,5 часа",
+            "full-v0.1": "обучение с нуля, основа без сжатия",
+            "full-v0.2": "самообучение поверх full-v0.1, 2,5 часа",
+        },
+    },
+    "smollm3-3b": {
+        "NAME": "SmolLM",
+        "BASE_NAME": "SmolLM3 3B",
+        "BASE": "HuggingFaceTB/SmolLM3-3B",
+        "SIZE": "6,2 ГБ",
+        "FLAGS": "",
+        "rows": {"full-v0.1": "обучение с нуля, основа без сжатия, 610 шагов"},
+    },
+}
+
+
+def kin_card(model, links, found, old=""):
+    """Карточка соседки Gemma: заготовка + таблица версий из бенчей. Строки, которые дописали прогоны, целы."""
+    text = KIN_CARD.read_text(encoding="utf-8")
+    for key, value in {"MODEL": model, "LINKS": links, **KIN[model]}.items():
+        if key != "rows":
+            text = text.replace("{{" + key + "}}", value)
+    for v in sorted(found, key=card.order):
+        if what := KIN[model]["rows"].get(v):
+            text = card.upsert(text, card.row(v, what, card.tally(found[v])))
+    return card.refresh(card.keep(text, old), found, model=f"saltic-coder-{model}-", links=links)
 
 
 def moves(files, renames, dirs):
@@ -42,17 +79,16 @@ def benches(api, repo, files, local=None):
     }
 
 
-OURS = re.compile(r"^saltic-coder-gemma4-e2b-((?:full-)?v[^/]+?)(-lora/.+|\.[A-Za-z0-9_]+\.gguf)$")
-
-
-def stale(files, version, tagged):
+def stale(files, version, tagged, model=card.MODEL):
     """Лишнее в main: всё, кроме BF16 и адаптера версии version. Удаляем, только если файл лежит в теге своей
-    версии (tagged: версия → файлы тега). BF16 ещё нет или в main есть версия новее — не трогаем ничего."""
+    версии (tagged: версия → файлы тега). BF16 ещё нет или в main есть версия новее — не трогаем ничего.
+    model — начало имён файлов модели."""
+    ours = re.compile(rf"^{re.escape(model)}((?:full-)?v[^/]+?)(-lora/.+|\.[A-Za-z0-9_]+\.gguf)$")
     number = lambda v: card.order(v)[:2]  # noqa: E731
     found = {
         f: (card.unlabel(m.group(1)), m.group(2))
         for f in files
-        if (m := OURS.match(f)) and re.match(r"(full-)?v\d", m.group(1))
+        if (m := ours.match(f)) and re.match(r"(full-)?v\d", m.group(1))
     }
     if (version, ".BF16.gguf") not in found.values() or any(
         number(v) > number(version) for v, _ in found.values()
@@ -65,7 +101,7 @@ def stale(files, version, tagged):
     ]
 
 
-def tidy(api, repo, version):
+def tidy(api, repo, version, model=card.MODEL):
     """В main — только последняя версия, прошлые — в тегах (ZEP-198). Зовёт каждая выгрузка."""
     tags = {t.name for t in api.list_repo_refs(repo).tags}
     cache = {}
@@ -76,7 +112,7 @@ def tidy(api, repo, version):
             cache[v] = set(api.list_repo_files(repo, revision=tag)) if tag in tags else set()
         return cache[v]
 
-    gone = stale(api.list_repo_files(repo), version, tagged)
+    gone = stale(api.list_repo_files(repo), version, tagged, model)
     if gone:
         api.create_commit(
             repo,
@@ -104,6 +140,7 @@ def main(argv=None):
         help="убрать из main файлы с префиксом",
     )
     ap.add_argument("--tidy", metavar="ВЕРСИЯ", help="оставить в main только эту версию: BF16 и адаптер")
+    ap.add_argument("--kin", choices=sorted(KIN), help="карточка этой модели; с --tidy — и порядок в main")
     ap.add_argument("--open", metavar="МОДЕЛЬ", help="открыть репозиторий модели для всех, больше ничего")
     a = ap.parse_args(argv)
     api = HfApi(token=os.environ["HF_TOKEN"])
@@ -111,6 +148,23 @@ def main(argv=None):
         repo = f"{api.whoami()['name']}/{a.open}"
         api.update_repo_settings(repo, private=False)
         print(f"открыт для всех: https://huggingface.co/{repo}", flush=True)
+        return
+    if a.kin:
+        repo = f"{api.whoami()['name']}/{HF_REPO}-{a.kin}"
+        files = api.list_repo_files(repo)
+        old = ""
+        if "README.md" in files:
+            old = Path(api.hf_hub_download(repo, "README.md")).read_text(encoding="utf-8")
+        text = kin_card(a.kin, f"https://huggingface.co/{repo}", benches(api, repo, files), old)
+        api.upload_file(
+            path_or_fileobj=text.encode("utf-8"),
+            path_in_repo="README.md",
+            repo_id=repo,
+            commit_message="Карточка модели",
+        )
+        print(f"карточка: https://huggingface.co/{repo}", flush=True)
+        if a.tidy:
+            tidy(api, repo, a.tidy, f"{HF_REPO}-{a.kin}-")
         return
     repo = f"{api.whoami()['name']}/{HF_REPO}"
     files = api.list_repo_files(repo)
