@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -q ruff pytest
+      - run: pip install -q ruff pytest jinja2
       - run: ruff format --check . && ruff check .
       - run: python -m pytest -q -p no:cacheprovider
       - run: python -m saltic_coder.bench --self-test --compiler "$(tools/install_saltic.sh)"

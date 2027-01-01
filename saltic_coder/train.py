@@ -32,6 +32,7 @@ from transformers import TrainerCallback
 from transformers.trainer_callback import PrinterCallback
 from trl import SFTConfig, SFTTrainer
 
+from saltic_coder import smollm
 from saltic_coder.bench import run as bench
 from saltic_coder.settings import CONFIG, SEED
 
@@ -107,6 +108,8 @@ def is_gemma(tokenizer):
 
 def turns(tokenizer):
     """(начало вопроса, начало ответа) в разметке этой базы: loss считается только по ответам."""
+    if smollm.is_smollm(tokenizer):
+        return smollm.TURNS
     return GEMMA_TURNS if is_gemma(tokenizer) else CHATML_TURNS
 
 
@@ -114,6 +117,8 @@ def prepare_chat(tokenizer, source):
     """Шаблон чата без размышлений: Gemma — из Unsloth, остальные базы — родной, проверенный на разметку."""
     if "gemma" in source.lower():
         return get_chat_template(tokenizer, chat_template="gemma-4")
+    if "smollm" in source.lower():
+        return smollm.prepare(tokenizer)
     if tokenizer.pad_token == tokenizer.eos_token:  # иначе конец ответа примут за пустое место и не выучат
         tokenizer.pad_token = "<|fim_pad|>"
     text = to_text(tokenizer, [{"role": "user", "content": "А"}, {"role": "assistant", "content": "Б"}])

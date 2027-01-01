@@ -9,11 +9,12 @@ import io
 import json
 import tarfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
-from saltic_coder import bench, brief, card, collect, dashboard, launch, practice, tell
+from saltic_coder import bench, brief, card, collect, dashboard, launch, practice, smollm, tell
 
 FILE = """-- wallet — кошелёк: копит сумму.
 
@@ -290,11 +291,28 @@ def test_model_named_by_base_and_version(tmp_path):
     assert launch.PUSHED.findall("Kernel version 5 successfully pushed.") == ["5"]
 
 
+def test_smollm_chat_same_in_training_and_exam():
+    # Given шаблон SmolLM, When текст обучения и вопрос бенча, Then вопрос — начало обучения, ответ сразу за меткой.
+    jinja2 = pytest.importorskip("jinja2")
+    chat = smollm.prepare(SimpleNamespace(chat_template="родной"))
+    assert smollm.is_smollm(chat)
+    assert not smollm.is_smollm(SimpleNamespace(chat_template=None))
+    render = jinja2.Template(chat.chat_template).render
+    ask, answer = (
+        {"role": "user", "content": "Сложи числа"},
+        {"role": "assistant", "content": "```saltic\n```"},
+    )
+    exam = render(messages=[ask], add_generation_prompt=True, enable_thinking=False)
+    assert exam == f"{smollm.TURNS[0]}Сложи числа<|im_end|>\n{smollm.TURNS[1]}"
+    assert render(messages=[ask, answer]) == f"{exam}```saltic\n```<|im_end|>\n"
+
+
 def test_rival_base_gets_own_name_and_repo():
     # Given другая база в аргументах обучения, When имена, Then своё имя и свой репозиторий, Gemma прежняя.
     args = "--model ibm-granite/granite-4.2-3b --lora-r 64"
     assert launch.model_name("0.1", args) == "saltic-coder-granite-4.2-3b-v0.1"
     assert launch.hub_repo(args) == "saltic-coder-granite-4.2-3b"
+    assert launch.hub_repo("--model HuggingFaceTB/SmolLM3-3B") == "saltic-coder-smollm3-3b"  # так ждёт пульт
     for same in ("", "--lora-r 64", "--model unsloth/gemma-4-E2B-it"):
         assert launch.hub_repo(same) == "saltic-coder"
         assert launch.model_name("0.8", same) == "saltic-coder-gemma4-e2b-v0.8"

@@ -16,7 +16,6 @@ export const MODELS = {
     name: "SmolLM",
     hf: "saltic-coder-smollm3-3b",
     args: "--model HuggingFaceTB/SmolLM3-3B",
-    wait: "SmolLM пока не готова: у неё другая разметка чата, сначала нужна правка кода.",
   },
 };
 const STAGES = { base: "обучение с нуля", self: "самообучение" };

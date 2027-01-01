@@ -173,16 +173,15 @@ test("Dory: цена видна до запуска, самообучения н
   assert.deepEqual(dispatched, [["vast.yml", { look: "false", rehearse: "false", model_version: "full-v0.1", ticket: "1" }]]);
 });
 
-test("SmolLM не запускается, пока не готова", async () => {
-  assert.match((await press(env, "m:smollm")).text, /не готова/);
-  await assert.rejects(press(env, "go:smollm:base:full-v0.1:a"));
-  assert.deepEqual(dispatched, []);
+test("SmolLM запускается тем же путём, что Granite, со своей базой", async () => {
+  await press(env, await fresh("s:smollm:base"));
+  assert.deepEqual(dispatched, [["saltic-coder.yml", { model_version: "full-v0.1", train_args: "--model HuggingFaceTB/SmolLM3-3B", ticket: "1" }]]);
 });
 
 test("раунд: бесплатные новички по очереди, Dory не трогает, в конце таблица", async () => {
   const view = await press(env, "arena");
   assert.match(view.text, /1\. Gemma full-v0\.1: 24 из 50\nGranite: ещё не выходила\nDory: ещё не выходила/);
-  assert.equal(view.keys[0][0].text, "Запустить раунд: Granite");
+  assert.equal(view.keys[0][0].text, "Запустить раунд: Granite, SmolLM");
   await press(env, "round");
   assert.deepEqual(dispatched.map(([f]) => f), ["saltic-coder.yml"]);
   world.runs = [run(1, 1, "in_progress")];
@@ -191,7 +190,12 @@ test("раунд: бесплатные новички по очереди, Dory 
   world.runs = [run(1, 1, "completed", { conclusion: "success" })];
   world.tags["saltic-coder-granite-4.2-3b"] = ["full-v0.1"];
   await advance(env);
+  assert.match(dispatched[1][1].train_args, /SmolLM3/);
+  world.runs = [run(2, 2, "completed", { conclusion: "success" }), ...world.runs];
+  world.tags["saltic-coder-smollm3-3b"] = ["full-v0.1"];
+  await advance(env);
   assert.match(sent.at(-1)[1].text, /^Раунд закончен/);
+  assert.equal(dispatched.length, 2);
   const count = sent.length;
   await advance(env);
   assert.equal(sent.length, count);
