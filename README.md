@@ -23,12 +23,12 @@
 
 | Модель | Основа | Решено | Верных ответов | Собирается | Файл |
 | -- | -- | -- | -- | -- | -- |
-| [SmolLM](https://huggingface.co/zephyr-m/saltic-coder-smollm3-3b) `full-v0.1` | SmolLM3 3B | **29 / 50** | 34,5 % | 70,5 % | 6,2 ГБ |
-| [Gemma](https://huggingface.co/zephyr-m/saltic-coder) `full-v0.2` | Gemma 4 E2B | 27 / 50 | **41,5 %** | **85,5 %** | 9,3 ГБ |
+| [SmolLM](https://huggingface.co/zephyr-m/saltic-coder-smollm3-3b) `full-v0.2` | SmolLM3 3B | **27 / 50** | 39,5 % | **85,5 %** | 6,2 ГБ |
+| [Gemma](https://huggingface.co/zephyr-m/saltic-coder) `full-v0.2` | Gemma 4 E2B | **27 / 50** | **41,5 %** | **85,5 %** | 9,3 ГБ |
 | [Granite](https://huggingface.co/zephyr-m/saltic-coder-granite-4.2-3b) `full-v0.2` | Granite 4.2 3B | 26 / 50 | 33,5 % | 74 % | 7,3 ГБ |
 | Dory | NVIDIA Dory 2.0 4B | скоро | | | |
 
-*Решено* — верна хотя бы одна попытка из четырёх. *Верных ответов* — доля верных среди всех 200 попыток. Gemma и Granite уже прошли самообучение с компилятором, SmolLM ещё нет.
+*Решено* — верна хотя бы одна попытка из четырёх. *Верных ответов* — доля верных среди всех 200 попыток. Все три прошли самообучение с компилятором.
 
 Модели хранятся в исходной точности, без сжатия. Каждая версия закреплена своим тегом на Hugging Face, рядом лежат адаптер LoRA, графики обучения и баллы.
 
