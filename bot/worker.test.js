@@ -201,6 +201,14 @@ test("раунд: бесплатные новички по очереди, Dory 
   assert.equal(sent.length, count);
 });
 
+test("арена: последняя версия слабее лучшей — видны обе", async () => {
+  world.tags["saltic-coder"] = ["full-v0.1", "full-v0.2"];
+  world.solved = { "full-v0.1": 29, "full-v0.2": 27 };
+  assert.match((await press(env, "arena")).text, /^🏟 Арена, полный размер\nЛучший балл каждой модели\n\n1\. Gemma full-v0\.1: 29 из 50\n   последняя full-v0\.2: 27\nGranite/);
+  world.solved["full-v0.2"] = 29; // ничья — на арене последняя
+  assert.match((await press(env, "arena")).text, /1\. Gemma full-v0\.2: 29 из 50\nGranite/);
+});
+
 test("арена судит участника по его прогону, а не по последнему в списке", async () => {
   await press(env, "round");
   world.runs = [run(9, null, "completed", { conclusion: "success" }), run(1, 1, "completed", { conclusion: "failure" })];

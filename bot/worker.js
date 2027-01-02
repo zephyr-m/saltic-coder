@@ -234,16 +234,18 @@ async function table() {
       const tags = await versions(id);
       const all = await Promise.all(tags.map(async (tag) => ({ tag, got: await score(id, tag) })));
       const best = all.filter((x) => x.got).sort((a, b) => b.got.solved - a.got.solved)[0];
-      return { id, name, tags, best };
+      return { id, name, tags, best, last: all[0] };
     }),
   );
   const done = rows.filter((r) => r.best).sort((a, b) => b.best.got.solved - a.best.got.solved);
   const lines = done.map(
-    (r, i) => `${i + 1}. ${r.name} ${r.best.tag}: ${r.best.got.solved} из ${r.best.got.tasks}`,
+    (r, i) =>
+      `${i + 1}. ${r.name} ${r.best.tag}: ${r.best.got.solved} из ${r.best.got.tasks}` +
+      (r.last.tag === r.best.tag ? "" : `\n   последняя ${r.last.tag}: ${r.last.got?.solved ?? "балла нет"}`),
   );
   lines.push(...rows.filter((r) => !r.best).map((r) => `${r.name}: ${r.tags.length ? "балла нет" : "ещё не выходила"}`));
   const fresh = rows.filter((r) => !r.tags.length && !MODELS[r.id].paid && !MODELS[r.id].wait).map((r) => r.id);
-  return { text: `🏟 Арена, полный размер\n${lines.join("\n")}`, fresh };
+  return { text: `🏟 Арена, полный размер\nЛучший балл каждой модели\n\n${lines.join("\n")}`, fresh };
 }
 
 async function arena(env) {
