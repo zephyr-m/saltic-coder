@@ -39,7 +39,7 @@ model-index:
 ---
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/zephyr-m/saltic-coder/main/docs/mascot.png" width="200" alt="Паучиха Saltic машет лапкой">
+  <img src="https://raw.githubusercontent.com/zephyr-m/saltic-coder/main/docs/mascot.png" width="200" alt="Цыплёнок Saltic Coder машет крылышком">
 </p>
 
 # Saltic Coder · Gemma

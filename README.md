@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/mascot.png" width="220" alt="Паучиха Saltic машет лапкой">
+  <img src="docs/mascot.png" width="220" alt="Цыплёнок Saltic Coder машет крылышком">
 </p>
 
 <h1 align="center">Saltic Coder</h1>
